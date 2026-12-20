@@ -67,3 +67,4 @@ clang_base_path = "@L@/clang156"
 use_lld = false
 v8_use_metagen_instance_types = false
 toolchain_supports_rust_thin_lto = false
+enable_precompiled_headers = false

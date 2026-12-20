@@ -45,7 +45,12 @@ limits the sanitizer callback headers to the Linux crash handler that uses
 them. The AROS compiler keeps its sanitizer trap flags.
 The bindgen overlay specifies the same target triple as the compiler.
 Otherwise a Mac build can emit Mach-O link names in the Rust bindings
-for the ELF allocator.
+for the ELF allocator. Use the AROS SDK headers for those bindings.
+Host precompiled headers are disabled because this toolchain treats the
+C++ header invocation with a module name as a module interface.
+V8 declares its constant-initialized trap guard with constinit so Clang
+can omit the optional TLS initializer lookup through the GOT. The native
+AROS loader rejects GOT relocations in relocatable programs.
 
 ```sh
 python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \

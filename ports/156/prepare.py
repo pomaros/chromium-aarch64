@@ -94,6 +94,7 @@ def main():
                   "base-libcxx.patch", "skia-user-config.patch", "aros-bindgen.patch"):
         overlay(src, patch, a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
+    overlay(src / "v8", "v8-trap-constinit.patch", a.check)
     devtools = src / "third_party/devtools-frontend/src"
     if devtools.is_symlink():
         require(git(devtools, "rev-parse", "HEAD") ==

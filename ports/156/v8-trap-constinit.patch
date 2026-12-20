@@ -1,0 +1,26 @@
+diff --git a/src/trap-handler/handler-shared.cc b/src/trap-handler/handler-shared.cc
+index 6c7fa62f..9d61e1bf 100644
+--- a/src/trap-handler/handler-shared.cc
++++ b/src/trap-handler/handler-shared.cc
+@@ -27,7 +27,7 @@ namespace trap_handler {
+ #if defined(V8_OS_AIX)
+ __thread bool TrapHandlerGuard::is_active_ = 0;
+ #else
+-thread_local bool TrapHandlerGuard::is_active_ = 0;
++constinit thread_local bool TrapHandlerGuard::is_active_ = 0;
+ #endif
+ 
+ size_t gNumCodeObjects = 0;
+diff --git a/src/trap-handler/trap-handler-internal.h b/src/trap-handler/trap-handler-internal.h
+index 77764f1c..bfb3e130 100644
+--- a/src/trap-handler/trap-handler-internal.h
++++ b/src/trap-handler/trap-handler-internal.h
+@@ -48,7 +48,7 @@ class TrapHandlerGuard {
+   // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=100641
+   static __thread bool is_active_;
+ #else
+-  static thread_local bool is_active_;
++  static constinit thread_local bool is_active_;
+ #endif
+ };
+ 
