@@ -98,7 +98,7 @@ def main():
     for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch",
                   "base-libcxx.patch", "skia-user-config.patch", "skia-optional-point.patch",
                   "aros-bindgen.patch", "farmhash-arm64.patch", "origin-comparison.patch",
-                  "optional-fallbacks.patch"):
+                  "optional-fallbacks.patch", "xr-transform.patch"):
         overlay(src, patch, a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)

@@ -1,0 +1,26 @@
+diff --git a/third_party/blink/renderer/modules/xr/xr_rigid_transform.cc b/third_party/blink/renderer/modules/xr/xr_rigid_transform.cc
+index d0a8cc6c4..4f2b37c4d 100644
+--- a/third_party/blink/renderer/modules/xr/xr_rigid_transform.cc
++++ b/third_party/blink/renderer/modules/xr/xr_rigid_transform.cc
+@@ -31,6 +31,8 @@ XRRigidTransform::XRRigidTransform(const gfx::Transform& transformationMatrix)
+   DecomposeMatrix();
+ }
+ 
++XRRigidTransform::~XRRigidTransform() = default;
++
+ void XRRigidTransform::DecomposeMatrix() {
+   // decompose matrix to position and orientation
+   std::optional<gfx::DecomposedTransform> decomp = matrix_->Decompose();
+diff --git a/third_party/blink/renderer/modules/xr/xr_rigid_transform.h b/third_party/blink/renderer/modules/xr/xr_rigid_transform.h
+index 0049b98bc..26f747505 100644
+--- a/third_party/blink/renderer/modules/xr/xr_rigid_transform.h
++++ b/third_party/blink/renderer/modules/xr/xr_rigid_transform.h
+@@ -37,7 +37,7 @@ class MODULES_EXPORT XRRigidTransform : public ScriptWrappable {
+   XRRigidTransform(const XRRigidTransform&) = delete;
+   XRRigidTransform& operator=(const XRRigidTransform&) = delete;
+ 
+-  ~XRRigidTransform() override = default;
++  ~XRRigidTransform() override;
+ 
+   DOMPointReadOnly* position() const { return position_.Get(); }
+   DOMPointReadOnly* orientation() const { return orientation_.Get(); }

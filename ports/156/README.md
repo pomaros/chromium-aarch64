@@ -67,12 +67,18 @@ Bindgen also needs the pinned Clang resource include directory for
 stdarg.h when parsing dav1d and BoringSSL. The origin comparison overlay
 compares the sole CSPSource member explicitly to avoid a Clang 20 crash
 on the out-of-line defaulted equality operator.
+The WebXR overlay defines the XRRigidTransform destructor in its .cc file,
+where gfx::Transform is complete when libc++ instantiates the deleter.
 
 For a sparse source tree, include the policy YAML files under
 `components/policy/resources/templates`, UI assets under `ui/resources`
 and `ui/webui/resources`, and the D3 and Polymer bundles referenced in
-generated WebUI GRIT parts. Ninja discovers some of these inputs only
-after the first successful resource generation.
+generated WebUI GRIT parts. Follow component GRIT references outside the
+resources directory too, including `components/local_state` and the HTML,
+scripts, models and styles in `components/dom_distiller/core`.
+Include the bundled scripts from `third_party/readability/modded_src`
+and audio files in `components/neterror/resources/sounds`. Ninja discovers
+some of these inputs only after the first successful resource generation.
 
 The browser uses Chromium's per-platform defaults for Ozone and Aura.
 This enables both on AROS while keeping them out of the macOS host tools.
