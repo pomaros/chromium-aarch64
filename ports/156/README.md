@@ -40,6 +40,9 @@ Install the pinned TypeScript distribution directly under
 `src/third_party/typescript/mac-arm64/src`. A symlink to a different
 volume makes the compiler report external paths for its own lib.*.d.ts
 files, which fail Chromium's dependency checks.
+The Dawn generator compares resolved paths for imported Python modules
+and declared inputs. This keeps its dependency checks active when Dawn
+is symlinked from another volume.
 For a symlinked DevTools checkout use a dedicated copy of the pinned
 dependency. The esbuild overlay preserves source paths so the plugin can
 find generated locales.js under the matching Chromium output directory.

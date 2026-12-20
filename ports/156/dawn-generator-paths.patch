@@ -1,0 +1,34 @@
+diff --git a/generator/generator_lib.py b/generator/generator_lib.py
+index cd6883e0e..e1b5774df 100644
+--- a/generator/generator_lib.py
++++ b/generator/generator_lib.py
+@@ -242,7 +242,7 @@ def _compute_python_dependencies(root_dir=None):
+     if not root_dir:
+         # Assume this script is under generator/ by default.
+         root_dir = os.path.join(os.path.dirname(__file__), os.pardir)
+-    root_dir = os.path.abspath(root_dir)
++    root_dir = os.path.realpath(root_dir)
+ 
+     module_paths = (module.__file__ for module in sys.modules.values()
+                     if module and hasattr(module, '__file__'))
+@@ -253,7 +253,7 @@ def _compute_python_dependencies(root_dir=None):
+         if not path:
+             continue
+ 
+-        path = os.path.abspath(path)
++        path = os.path.realpath(path)
+ 
+         if not path.startswith(root_dir):
+             continue
+@@ -387,9 +387,9 @@ def run_generator(generator):
+                     # because fnmatch will match it against the standardized actual absolute path.
+                     expected_patterns.append(path)
+                 else:
+-                    absolute_expected_literals.add(os.path.abspath(path))
++                    absolute_expected_literals.add(os.path.realpath(path))
+ 
+-        absolute_actual = set([os.path.abspath(dep) for dep in dependencies])
++        absolute_actual = set([os.path.realpath(dep) for dep in dependencies])
+ 
+         # Added (Missing from GN): Actual dependencies that are NOT in expected literals
+         # AND do NOT match any of the expected glob patterns.
