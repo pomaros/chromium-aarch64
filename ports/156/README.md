@@ -36,11 +36,17 @@ V8 conversions.cc includes it directly on both host and target.
 The base overlay uses the C++20 constexpr iterator form of iota and the
 actual timeval seconds type for saturation and the maximum time sentinel.
 On this SDK tv_sec is unsigned and time_t is signed.
+Install the pinned TypeScript distribution directly under
+`src/third_party/typescript/mac-arm64/src`. A symlink to a different
+volume makes the compiler report external paths for its own lib.*.d.ts
+files, which fail Chromium's dependency checks.
 For a symlinked DevTools checkout use a dedicated copy of the pinned
 dependency. The esbuild overlay preserves source paths so the plugin can
 find generated locales.js under the matching Chromium output directory.
 Skia looks up SkUserConfig.h from the Chromium include root so that a
-symlinked third_party/skia can live on another volume. The V8 overlay
+symlinked third_party/skia can live on another volume. Vector icon
+painting passes an explicit SkPoint to optional::value_or because the
+SDK libc++ cannot deduce a type from a brace initializer. The V8 overlay
 limits the sanitizer callback headers to the Linux crash handler that uses
 them. The AROS compiler keeps its sanitizer trap flags.
 The bindgen overlay specifies the same target triple as the compiler.

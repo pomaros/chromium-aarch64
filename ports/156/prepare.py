@@ -91,7 +91,8 @@ def main():
             git(src, "rev-parse", ":third_party/dragonbox/src"),
             "Provision the pinned third_party/dragonbox/src gitlink for V8")
     for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch",
-                  "base-libcxx.patch", "skia-user-config.patch", "aros-bindgen.patch"):
+                  "base-libcxx.patch", "skia-user-config.patch", "skia-optional-point.patch",
+                  "aros-bindgen.patch"):
         overlay(src, patch, a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
