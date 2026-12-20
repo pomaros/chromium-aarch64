@@ -1,0 +1,35 @@
+diff --git a/components/signin/public/base/hybrid_encryption_key.cc b/components/signin/public/base/hybrid_encryption_key.cc
+index bcddd6f8e..1af7849b3 100644
+--- a/components/signin/public/base/hybrid_encryption_key.cc
++++ b/components/signin/public/base/hybrid_encryption_key.cc
+@@ -73,7 +73,7 @@ std::vector<uint8_t> HybridEncryptionKey::EncryptForTesting(
+       crypto::keypair::PublicKey::FromPrivateKey(private_key_);
+   auto result =
+       crypto::hpke::Seal(kHpkeParams, pub, plaintext, /*info=*/{}, /*ad=*/{});
+-  return result.value_or({});
++  return result.value_or(std::vector<uint8_t>{});
+ }
+ 
+ HybridEncryptionKey::HybridEncryptionKey(base::span<const uint8_t> private_key)
+diff --git a/gpu/command_buffer/service/raster_decoder.cc b/gpu/command_buffer/service/raster_decoder.cc
+index 04ee7a3f6..c6d902d2d 100644
+--- a/gpu/command_buffer/service/raster_decoder.cc
++++ b/gpu/command_buffer/service/raster_decoder.cc
+@@ -3034,7 +3034,7 @@ void RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
+ 
+   auto paint_buffer_opt = GetSharedMemoryAsSpan<volatile uint8_t>(
+       raster_shm_id, raster_shm_offset, raster_shm_size);
+-  if (paint_buffer_opt.value_or({}).empty()) {
++  if (!paint_buffer_opt || paint_buffer_opt->empty()) {
+     LOCAL_SET_GL_ERROR(GL_INVALID_VALUE, "glRasterCHROMIUM",
+                        "Can not read paint buffer.");
+     return;
+@@ -3078,7 +3078,7 @@ void RasterDecoderImpl::DoRasterCHROMIUM(GLuint raster_shm_id,
+     // Deserialize fonts before raster.
+     auto font_buffer_opt = GetSharedMemoryAsSpan<volatile uint8_t>(
+         font_shm_id, font_shm_offset, font_shm_size);
+-    if (font_buffer_opt.value_or({}).empty()) {
++    if (!font_buffer_opt || font_buffer_opt->empty()) {
+       LOCAL_SET_GL_ERROR(GL_INVALID_VALUE, "glRasterCHROMIUM",
+                          "Can not read font buffer.");
+       return;

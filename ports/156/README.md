@@ -55,7 +55,9 @@ find generated locales.js under the matching Chromium output directory.
 Skia looks up SkUserConfig.h from the Chromium include root so that a
 symlinked third_party/skia can live on another volume. Vector icon
 painting passes an explicit SkPoint to optional::value_or because the
-SDK libc++ cannot deduce a type from a brace initializer. The V8 overlay
+SDK libc++ cannot deduce a type from a brace initializer.
+For the same reason the raster decoder checks for absent or empty spans
+directly and the sign-in test helper supplies an explicit empty byte vector. The V8 overlay
 limits the sanitizer callback headers to the Linux crash handler that uses
 them. The AROS compiler keeps its sanitizer trap flags.
 The bindgen overlay specifies the same target triple as the compiler.
