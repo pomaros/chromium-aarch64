@@ -1,0 +1,22 @@
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+index 55a7ab11b..3bee2cd87 100644
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -1246,11 +1246,12 @@ component("base") {
+     # build with a different ThreadInfo layout. The result was one binary with
+     # pthread_setspecific from the sysroot and StarterFunc from the old archive:
+     # every key destructor at thread exit received the previous key's value.
+-    libs += [
+-      "debug",
+-      "linuxso",
+-      "pthread",
+-    ]
++    libs += [ "debug" ]
++    # Keep this in sync with the LinuxSO calls in native_library_aros.cc.
++    if (current_cpu == "x64") {
++      libs += [ "linuxso" ]
++    }
++    libs += [ "pthread" ]
+   }
+ 
+   if (use_allocator_shim) {

@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 John Knipper
+"""Verify the indexed Terminills snapshot and configure a separate ARM64 port."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+QUEUE = "5215d5ccee72df3996b5b7fd61e7cf4f1629fdec"
+WEB = "e1a3322c4381522751a0f65040e7090ffd67555c"
+MANIFEST = "c272e59df0f2b377e92c03e6b697b5808c938db9832ae3c798dc6f58d8034f17"
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def verify(src, snapshot, web):
+    manifest = (snapshot / "manifest.json").read_bytes()
+    require(hashlib.sha256(manifest).hexdigest() == MANIFEST,
+            "Unexpected snapshot. Use chromium-aros-patches at " + QUEUE)
+    require(git(web, "rev-parse", "HEAD") == WEB, "Unexpected aros-web revision")
+    pins = (snapshot / "PINS").read_text().splitlines()
+    entries = json.loads(manifest)["repositories"]
+    require(len(entries) == len(pins) == 22, "Expected 22 repositories")
+    for item in entries:
+        name = item["path"]
+        repo = src if name == "src" else src / name
+        payload = (snapshot / item["patch"]).read_bytes()
+        pin = "\t".join((name, item["upstream_url"], item["base"]))
+        require(pin in pins and len(payload) == item["bytes"] and
+                hashlib.sha256(payload).hexdigest() == item["sha256"],
+                "Unexpected patch or pin for " + name)
+        require(git(repo, "rev-parse", "HEAD") == item["base"], "Wrong HEAD in " + name)
+        require(git(repo, "write-tree") == item["applied_tree"], "Wrong index in " + name)
+    print("Verified 22 patch files, bases and staged trees", flush=True)
+
+
+def overlay(repo, patch, check_only):
+    cmd = ["git", "-C", repo, "apply"]
+    if subprocess.run(cmd + ["--reverse", "--check", HERE / patch],
+                      stderr=subprocess.DEVNULL).returncode == 0:
+        return
+    require(not check_only, "Missing or modified overlay " + patch)
+    subprocess.run(cmd + ["--check", HERE / patch], check=True)
+    subprocess.run(cmd + [HERE / patch], check=True)
+
+
+def install(path, data, check_only):
+    if path.exists():
+        require(path.read_bytes() == data, "Refusing to overwrite " + str(path))
+        return
+    require(not check_only, "Missing " + str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as f:
+        f.write(data)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("work", "local", "llvm", "sdk", "tools"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--check", action="store_true", help="verify an existing setup")
+    a = parser.parse_args()
+    work = a.work.resolve()
+    src = work / "src"
+    upstream = work / "queues/upgrade/156"
+    verify(src, upstream / "snapshot", work / "aros-web")
+    paths = dict(LLVM=a.llvm, SDK=a.sdk, TOOLS=a.tools, L=a.local)
+    for key, path in paths.items():
+        path = str(path.resolve(strict=True))
+        require(all(ch.isalnum() or ch in "/-._+" for ch in path),
+                "Unsupported character in path " + path)
+        paths[key] = path
+    for tool in (a.llvm / "bin/clang++", a.llvm / "bin/llvm-ar",
+                 a.tools / "genmodule", a.local / "clang156/bin/clang",
+                 a.sdk / "lib/libpthread.a"):
+        require(tool.is_file(), "Missing input " + str(tool))
+    for patch in ("chromium.patch", "v8-consumer.patch", "linuxso-x64.patch", "v8-preserve-most.patch"):
+        overlay(src, patch, a.check)
+    overlay(src / "cef", "cef-api.patch", a.check)
+    rust = work / "rust-arm64"
+    if not rust.exists() and not a.check:
+        shutil.copytree(upstream / "rust", rust)
+    overlay(rust, "rust-probe.patch", a.check)
+    install(src / "pomaros156/BUILD.gn", (HERE / "BUILD.gn").read_bytes(), a.check)
+    install(src / "build/config/gclient_args.gni",
+            (HERE / "gclient_args.gni").read_bytes(), a.check)
+    for name in ("v8", "chrome"):
+        args = (HERE / (name + ".args.gn.in")).read_text()
+        for k, v in paths.items():
+            args = args.replace("@" + k + "@", v)
+        install(src / ("out/" + name + "-arm64/args.gn"), args.encode(), a.check)
+    print("ARM64 overlay and GN arguments verified")
+
+
+if __name__ == "__main__":
+    main()

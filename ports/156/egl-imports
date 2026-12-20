@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 John Knipper
+# Generate the client archive in a private SDK whose headers already define EGL.
+set -eu
+: "${CORE:?}" "${SDK:?}" "${TOOLS:?}" "${LLVM:?}"
+test ! -e "$SDK/lib/libEGL.a" || { echo "libEGL.a already exists" >&2; exit 1; }
+rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["core_revision"])' "$SDK/../COMPOSED-BUILD.json")
+d=$(mktemp -d "$SDK/../egl-imports.XXXXXXXX")
+mkdir "$d/src" "$d/obj"
+git -C "$CORE" show "$rev:workbench/libs/egl/egl.conf" > "$d/egl.conf"
+for action in writefiles writefd; do
+    "$TOOLS/genmodule" -c "$d/egl.conf" -d "$d/src" -l "$d/src" "$action" egl library
+done
+# Only the generated source path in the comments may differ.
+for f in "$d/src/egl_lib.fd" "$SDK/SDK/fd/egl_lib.fd"; do
+    sed '/^\*/d' "$f" > "$d/$(basename "$(dirname "$f")").fd"
+done
+cmp "$d/src.fd" "$d/fd.fd"
+for f in "$d/src/egl_autoinit.c" "$d/src/egl_getlibbase.c" "$d/src/egl_regcall_stubs.c" "$d"/src/*_stub.c; do
+    "$LLVM/bin/clang" --target=aarch64-unknown-aros --sysroot="$SDK" -O2 \
+        -mcmodel=large -fno-pic -fno-pie -c "$f" -o "$d/obj/$(basename "$f" .c).o"
+done
+"$LLVM/bin/llvm-ar" rcs "$d/libEGL.a" "$d"/obj/*.o
+"$LLVM/bin/llvm-nm" --defined-only "$d/libEGL.a" > "$d/exports"
+for name in eglGetDisplay eglInitialize eglGetProcAddress; do
+    grep " __${name}_EGLBase_wrapper$" "$d/exports"
+done
+ln "$d/libEGL.a" "$SDK/lib/libEGL.a"

@@ -1,6 +1,6 @@
 # AArch64 Chromium for AROS
 
-Downstream AArch64 work built on [Terminills’ Chromium patch queues](https://github.com/terminills/chromium-aros-patches) and [aros-web](https://github.com/terminills/aros-web). Their port and original contributors remain the upstream foundation. The engine is Chromium 124; target work does not upgrade its version.
+Downstream AArch64 work built on [Terminills’ Chromium patch queues](https://github.com/terminills/chromium-aros-patches) and [aros-web](https://github.com/terminills/aros-web). Their port and original contributors remain the upstream foundation. The baseline remains Chromium 124. See the [isolated Chromium 156 port](ports/156/README.md) for its own source pins, build steps and runtime checks.
 
 This repository owns our downstream patches, build integration, packaging and debugger-assisted qualification. The common operating system belongs to [pomaros/aros-core](https://github.com/pomaros/aros-core). Physical Apple drivers and firmware are outside this repository. AROS is a distinct target with its native operating-system interfaces.
 

@@ -1,0 +1,265 @@
+diff --git a/cef_api_versions.json b/cef_api_versions.json
+index 30694e0..71e43e0 100644
+--- a/cef_api_versions.json
++++ b/cef_api_versions.json
+@@ -1,7 +1,7 @@
+ {
+   "hashes": {
+     "13300": {
+-      "aros": "35be893435295fea7c787e4c09ce3bd9c4583742",
++      "aros": "ae80e989431ca81cc0b628bf46dc40ca1bef06b5",
+       "comment": "Added November 17, 2026.",
+       "linux": "2508f3f0b0e5dfa191036fa6c04f8dcfa18c94b9",
+       "mac": "80c0b59ba9dd783aa71fae0aa5f7dad64620e8c9",
+@@ -9,7 +9,7 @@
+       "windows": "45d39c3669ba75467e3e609f626c31506c0eae22"
+     },
+     "13301": {
+-      "aros": "6de0a6ee025f773b6da4c5842ea77a3e7b2602eb",
++      "aros": "cbbd79eb7c916a28edd26867ebf5bd53134abd44",
+       "comment": "Added November 17, 2026.",
+       "linux": "aa073dd1c586812503ca293c718358460d8c2dd6",
+       "mac": "fda40a5df44628cac50a589ff979c0746011591e",
+@@ -17,7 +17,7 @@
+       "windows": "7109702038d51512d35dd2ed77231f9100e38214"
+     },
+     "13302": {
+-      "aros": "349a48e6b63a6803b1c7fc29c2670239277f10e0",
++      "aros": "3a1394dbd53ee41efa92d65999b14d4963ff8a42",
+       "comment": "Added November 17, 2026.",
+       "linux": "d5597ebfa30081953425e897209a8387b9584205",
+       "mac": "4aa24470ba3a4bd9c06bc0e4a201b896394a86b5",
+@@ -25,7 +25,7 @@
+       "windows": "18799961f4461a9cbae2aed89ac04b73ab7c37f3"
+     },
+     "13303": {
+-      "aros": "6cae5dc6b4a0821af1f3812753b94426cd7f1c5b",
++      "aros": "8bce9febc26a2d054dfd0d398bc69793fdfdd4c9",
+       "comment": "Added November 17, 2026.",
+       "linux": "f3a696ee30ce1e00490a58df017393c126c89709",
+       "mac": "f2cdce2b9a4b635c28b5b92c42c35625a937380c",
+@@ -33,7 +33,7 @@
+       "windows": "20016fd6a9b87ef4c539cd1f42bf1ca09b6903ca"
+     },
+     "13304": {
+-      "aros": "4b2003ba372652b5b2a8cd0f37e75554a094653c",
++      "aros": "b295f98cbbd05deed822c811cfd59a9637fb3b99",
+       "comment": "Added November 17, 2026.",
+       "linux": "f1ababb4ff51ecbf77c481cee3721ef0eca9c8ca",
+       "mac": "98964c37b8917d83da4b173e22905503d38ad08f",
+@@ -41,7 +41,7 @@
+       "windows": "19c014af0082aa901398e006381b6980e4f806e9"
+     },
+     "13400": {
+-      "aros": "eeb80aa9a2164de1c2a8e2b0446848e0c91fa10b",
++      "aros": "77047983ecc552ba08daacbec3f68b320418b10e",
+       "comment": "Added November 17, 2026.",
+       "linux": "ea2106b5bc012c25d735521e0c7fb719d433ea4a",
+       "mac": "ba5ab71db4f9447f19eb7b1943024981c88064dd",
+@@ -49,7 +49,7 @@
+       "windows": "6ab74b90e88b7397aab9911baac5484f12466eef"
+     },
+     "13401": {
+-      "aros": "c7fe6ba63b2e2a1610d2f8f68cf9d4ccefa14af6",
++      "aros": "f4ff391694427ad9599b05d4487be4156e519ba1",
+       "comment": "Added November 17, 2026.",
+       "linux": "b14bee2c0fd250da67faea421f620b58e5dea9a2",
+       "mac": "b54732b528bc2669481ec0cf17c7b97b033720b9",
+@@ -57,7 +57,7 @@
+       "windows": "751255204f006b8b883a8baf552a2da792f8aa44"
+     },
+     "13500": {
+-      "aros": "305d2a3695f6cfa56e6cfc8a5f1a743d9f8189e1",
++      "aros": "3dfd19f29a72198fb68bc60f83b90ff1765b352d",
+       "comment": "Added November 17, 2026.",
+       "linux": "5b7c2284ed2542cf6212981d62ca9122fb2a4e88",
+       "mac": "9862177631e8059a497d6086058168dd47477ab7",
+@@ -65,7 +65,7 @@
+       "windows": "3e78b6fe5fd31d69049499450849ada17a720a53"
+     },
+     "13600": {
+-      "aros": "60786e7d67a99e768f1b795be9ea36177f065a91",
++      "aros": "82e23fdc604dc7acfc1fee2076c4c848c86bb900",
+       "comment": "Added November 17, 2026.",
+       "linux": "eb353ba7b8b9bcbef890217971cd8ec41efeaa75",
+       "mac": "22c77d1f2305de8a6147f14e52f074b4a4e5222c",
+@@ -73,7 +73,7 @@
+       "windows": "a8832519b4eb058567d68b65be1e1c9e80aae566"
+     },
+     "13601": {
+-      "aros": "90853d1e339ca63f84c76521083cec8d80e1d848",
++      "aros": "73343f2f4c727060a0b2dd260ff57158041b12f8",
+       "comment": "Added November 17, 2026.",
+       "linux": "40b224f295a20694241c5db49721bc90a3796f30",
+       "mac": "ff885fe921f9eae1a5ce6a71b30b0c37b306bf56",
+@@ -81,7 +81,7 @@
+       "windows": "116a4153047ee1ee67f17fc938f084ee72b24e54"
+     },
+     "13700": {
+-      "aros": "d2254c5ef1975f45780a5033f397da39a5769a9b",
++      "aros": "a60ff06b2ac8570e28e321af4368343ad1322c13",
+       "comment": "Added November 17, 2026.",
+       "linux": "e5ac12b1bd88b9ece6ceaa57848aaba61ab85242",
+       "mac": "9e84009c92c25aa80935727b5e4526b23439a575",
+@@ -89,7 +89,7 @@
+       "windows": "65c7157dd3e8eba9bcc38db2bd7f26508c717f3e"
+     },
+     "13800": {
+-      "aros": "a5fc952e15d43525e2d705cdfe083033a211f317",
++      "aros": "082cee0da379c0fc17bc1eb693bb644ba46298d1",
+       "comment": "Added November 17, 2026.",
+       "linux": "72c83a1455706c0f964505a6edcbf00c4a00575d",
+       "mac": "09110c1f3bbe0e8a8c26ddf6df3388d73a6593d1",
+@@ -97,7 +97,7 @@
+       "windows": "1cde3ec27f93747ba42c0f2aa00467a5a16adfd4"
+     },
+     "13900": {
+-      "aros": "6cb8ca9f94a377f6bdfcb249e82bb807c907be56",
++      "aros": "c8351a7ac89fd01706b382ecf3bcac3b08425ecd",
+       "comment": "Added November 17, 2026.",
+       "linux": "fd0b7f8ab5869224972340454690a42e91939488",
+       "mac": "9b3ef316d9a3f554899c36139cfccb17767ca254",
+@@ -105,7 +105,7 @@
+       "windows": "707508ab72072116ce0500e3d2bdd9f34b2d5cd8"
+     },
+     "14000": {
+-      "aros": "d90ef1dfeb248feb75156c3a7bbc59e310265ece",
++      "aros": "cc73d9d66ba869f662ae50fd7b76d550c582dcf6",
+       "comment": "Added November 17, 2026.",
+       "linux": "a9f5630f5a4fd8f43e003aff6f8a2cba7bcff18f",
+       "mac": "a280e368310e8ea75a21dc7ba8f192657b7c8455",
+@@ -113,7 +113,7 @@
+       "windows": "a77810510fbf0ff5ee9768cf572941a9311c316c"
+     },
+     "14100": {
+-      "aros": "2bee2c874afae0eb7343c44f10e7a90a7c778cc4",
++      "aros": "4ab688139333520888bf0a64bce0c9b2131857a8",
+       "comment": "Added November 17, 2026.",
+       "linux": "f0f231efab94eb818114490804b13fce61ab7f4e",
+       "mac": "9537beb8d28175dca77510c03f5bea55617a9f22",
+@@ -121,7 +121,7 @@
+       "windows": "2948bec685a469a829d99eb1e6b08ede0ff9b197"
+     },
+     "14200": {
+-      "aros": "51c50ac26972d79b2d7b008b2b28036d4d6ce275",
++      "aros": "ea1ab218bad12ee3da20a85cc18f570e02b77642",
+       "comment": "Added November 17, 2026.",
+       "linux": "18761cd4725392883e0d77a1db53b08a4cae7ac6",
+       "mac": "4ef1c19a09a8ca2e523fea4f79215a6934de1071",
+@@ -129,7 +129,7 @@
+       "windows": "1ce1d0945fb904ca48c16e2c2bdbbf25bfb7b12e"
+     },
+     "14300": {
+-      "aros": "e2c150da5c3dac7d753a629f2070102a57405cd5",
++      "aros": "62d239f404888078d2d5ef7c15b321e4a35cd025",
+       "comment": "Added November 17, 2026.",
+       "linux": "ad459cb758e4783c779771ed36185e8c9fd41132",
+       "mac": "5d611f7396aaf2dedd0c1e80c680360d998f971f",
+@@ -137,7 +137,7 @@
+       "windows": "122bae6ae9a9961fb2fc27bd10aede159858f870"
+     },
+     "14400": {
+-      "aros": "6448e1937f890acdf3dc8d3e3ee71244b146fcc4",
++      "aros": "8c08040145a351e7d9a669e581d1e856342aaa15",
+       "comment": "Added November 17, 2026.",
+       "linux": "c64b3f0e5ddf11f2e7d296c4067cd887aa50878c",
+       "mac": "fe0dbf4a2ce3b5acb0acc06aac4d7ac3010c2477",
+@@ -145,7 +145,7 @@
+       "windows": "430d1c4e4c958b53a8e383db3a5a38037ca9f51e"
+     },
+     "14500": {
+-      "aros": "71d9f2a4c39c1600d1a1636305660d518337fbdb",
++      "aros": "ef111e7c8e3bdced6966e72e7da95d87587ef4c7",
+       "comment": "Added November 17, 2026.",
+       "linux": "f57e722cb70b5ba2567aaaabfda35ab24d1bdf10",
+       "mac": "b2511b07e182653ba558bf1873cc45738ba598da",
+@@ -153,7 +153,7 @@
+       "windows": "fd311ad9c02d2063d20e6fa3601d66229089b69f"
+     },
+     "14600": {
+-      "aros": "f6b0465734ff2e2cac7bedd02c4758741e476edf",
++      "aros": "00b26eb980a971c2d7ad27c8c5963d5730b26da4",
+       "comment": "Added November 17, 2026.",
+       "linux": "7cec742972d6735aa8a955fc2e098a1f6669c3d5",
+       "mac": "8ba92d4f63306cea46b5992ce65bf2cd2c7740ff",
+@@ -161,7 +161,7 @@
+       "windows": "99676a8d58951ffb0a24f6cbae6aa01f3249b29e"
+     },
+     "14700": {
+-      "aros": "b1b54c0be40beee92e6f831e2a92e4cd63eeb29e",
++      "aros": "622e7db6769910541667143d81c7a8ca2b41db92",
+       "comment": "Added November 17, 2026.",
+       "linux": "ca03ee7aa4d9a766d43302c03689684de0b78966",
+       "mac": "4b5130ce2abe48970a3edf9b3d2e541c007f6938",
+@@ -169,7 +169,7 @@
+       "windows": "1cf33dbf355efffcd993ab4d2ea391e6631f95f2"
+     },
+     "14800": {
+-      "aros": "c60d3e0d4a24c18ce99bbb7ae2a5db33296fc84f",
++      "aros": "8dcdd1bf5d8a3611c75f69dc1feaede0c9198e9e",
+       "comment": "Added November 17, 2026.",
+       "linux": "aa2de54c143e9ffffd183177f14c325820b5916a",
+       "mac": "c4a25b0e7f0beb51b9f5db9fb75904d11dd856a1",
+@@ -177,7 +177,7 @@
+       "windows": "a9fddb1f86f1fc427a6eee19a370dbedb14468cb"
+     },
+     "14900": {
+-      "aros": "e3297dd7d1238654ea93ac5c40ad00757ef6bc87",
++      "aros": "70da6f29fb4292b4705f4e27715af365b44fbe9e",
+       "comment": "Added November 17, 2026.",
+       "linux": "778f64e58ff024840e29fb49bb7b9c3819f12191",
+       "mac": "22fd845554eb5e3f5516965213efca951a3f8256",
+@@ -185,7 +185,7 @@
+       "windows": "de5114c34e4c0c3d725313c38f4ed5b18cbfdeb4"
+     },
+     "15000": {
+-      "aros": "d8751d91399439d7da6d0e4539e7b9adc410b5a6",
++      "aros": "0cb7efdb65abed9455245198358c8746c7e4482c",
+       "comment": "Added November 17, 2026.",
+       "linux": "210767725a6feb2e4becd3956b648cab6a006712",
+       "mac": "e85c868aa8a947e1e7c9904c0745c60ae490fa05",
+@@ -193,7 +193,7 @@
+       "windows": "71146b4350a01d3805e7ea990eb034e6ef4d53db"
+     },
+     "15100": {
+-      "aros": "1651042a36aa53b05bece99cb68baedbda16220d",
++      "aros": "037d0997dc0888c6407c353250bfe9bc36d08305",
+       "comment": "Added November 17, 2026.",
+       "linux": "c1421cb32d35fc3837f9996ede08e224de9db4eb",
+       "mac": "de1b0fb37f18f9ff7ee1d7b1e323247c559a3bf8",
+@@ -201,7 +201,7 @@
+       "windows": "9bfd64bd0b92481d1cc978d57180bee2c6bd4606"
+     },
+     "15101": {
+-      "aros": "6c51e2cc0744abbd7bf316256b1fdc58b6013c2e",
++      "aros": "c476144d83e424da05310fe7b22140f12b06992f",
+       "comment": "Added November 17, 2026.",
+       "linux": "5a32041cf2d7c50c5faad893cadda6c0cb7aecfc",
+       "mac": "2e13595a0971262679bcdc01c5d1391b12b5cf0d",
+@@ -209,7 +209,7 @@
+       "windows": "5933e18e1d2879e23205c70c637bf817c3f32454"
+     },
+     "15200": {
+-      "aros": "0804918baffc092da05d9bf063565ae6c98e53f9",
++      "aros": "8afeee81c91dcbc8bbbb676abe268d23d346d493",
+       "comment": "Added November 17, 2026.",
+       "linux": "9dd75967c3694b8755dc1730a0097a63a2ebfe44",
+       "mac": "1e4981499ff0bace8da030a21a16a6613f46703c",
+@@ -217,7 +217,7 @@
+       "windows": "1dde3bb571a5ee5aedd646ed4694d4bc8d9a2d96"
+     },
+     "15400": {
+-      "aros": "f8e0d5adc0af322de88bcf1be3a0493b14e1aeaf",
++      "aros": "88867545304184acf0f0bfcb2f0d6e50b08d907f",
+       "comment": "Added November 17, 2026.",
+       "linux": "5c8344ae7d7f6421bc801401e35d4dbf6d38e101",
+       "mac": "e5cd28047fc1f8bbb972e54692fc665040c7f034",
+@@ -225,7 +225,7 @@
+       "windows": "726dc73763db22edb289e41af2421a232617f7f4"
+     },
+     "15600": {
+-      "aros": "92163f8e13ce1f2a09d5567563d56a25aef27a64",
++      "aros": "a7fe7c9f00929bd0ec22c334e481217dfd07f8a5",
+       "comment": "Added November 17, 2026.",
+       "linux": "6dc09eb2834fe5b61d7d8c42bbb8d8c27a2bb1b6",
+       "mac": "e01e9208f887490aa249d57f56761ab9c0c3f7ac",

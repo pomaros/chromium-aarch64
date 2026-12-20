@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 John Knipper
+# Compile the AArch64 resident sources against V8 15.6 without a fallback engine.
+set -eu
+: "${CORE:?}" "${SDK:?}" "${LLVM:?}"
+rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["core_revision"])' "$SDK/../COMPOSED-BUILD.json")
+out=$(mktemp -d "$PWD/resident-check.XXXXXXXX")
+git -C "$CORE" archive -o "$out/src.tar" "$rev" workbench/libs/v8
+tar -xf "$out/src.tar" -C "$out"
+d="$out/workbench/libs/v8"
+cmp "$d/v8.conf" aros-web/libs/v8/v8.conf
+# The pinned aros-web copy uses the new ScriptOrigin constructor.
+cp aros-web/libs/v8/engine/v8-embedder.cc "$d/engine/"
+mkdir "$out/obj"
+echo "$out"
+for unit in v8_bridge.cc std_fix.cpp v8_allocator.cpp engine/isolate-aros.cc \
+    engine/memory-aros.cc engine/platform-aros.cc engine/threading-aros.cc \
+    engine/v8-embedder.cc engine/v8-embedder-helpers.cc engine/v8-platform-backend.cc; do
+    "$LLVM/bin/clang++" --target=aarch64-unknown-aros --sysroot="$SDK" -O1 -std=c++23 \
+        -mcmodel=large -fno-pic -fno-pie -iquote "$d" -iquote "$d/engine" \
+        -I"$d/include" -I"$PWD/src/v8/include" -I"$PWD/src/out/v8-arm64/gen/v8/include" \
+        -DV8_USE_REAL_ENGINE -c "$d/$unit" -o "$out/obj/$(basename "$unit").o"
+    echo "Compiled $unit"
+done

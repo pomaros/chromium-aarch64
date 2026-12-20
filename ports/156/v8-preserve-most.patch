@@ -1,0 +1,36 @@
+diff --git a/build/config/aros/v8_library/generate_v8_imports.py b/build/config/aros/v8_library/generate_v8_imports.py
+index 211a5dfb2..4ff5807f0 100644
+--- a/build/config/aros/v8_library/generate_v8_imports.py
++++ b/build/config/aros/v8_library/generate_v8_imports.py
+@@ -213,21 +213,28 @@ def _emit(symbols: list[str]) -> str:
+ 
+ def _emit_arm64(symbols: list[str]) -> str:
+     # AAPCS64: preserve x0-x7 arguments, x8 indirect-result address, LR and
+-    # the full SIMD argument registers. The original stack arguments stay put.
++    # the full SIMD argument registers. cppgc also uses preserve_most, so
++    # save x9-x15 across the ordinary AAPCS64 resolver on the first call.
+     lines = [".text", ".p2align 4", ".type ArosV8ImportSlowPath, %function",
+-             "ArosV8ImportSlowPath:", "sub sp, sp, #208"]
++             "ArosV8ImportSlowPath:", "sub sp, sp, #272"]
+     for n in range(0, 8, 2):
+         lines.append(f"stp x{n}, x{n+1}, [sp, #{n*8}]")
+     lines += ["stp x8, x30, [sp, #64]"]
++    for n in range(9, 15, 2):
++        lines.append(f"stp x{n}, x{n+1}, [sp, #{208+(n-9)*8}]")
++    lines.append("str x15, [sp, #256]")
+     for n in range(0, 8, 2):
+         lines.append(f"stp q{n}, q{n+1}, [sp, #{80+n*16}]")
+     lines += ["mov x0, x17", "ldr x16, .Lresolver", "blr x16", "mov x16, x0"]
+     for n in range(0, 8, 2):
+         lines.append(f"ldp q{n}, q{n+1}, [sp, #{80+n*16}]")
+     lines += ["ldp x8, x30, [sp, #64]"]
++    for n in range(9, 15, 2):
++        lines.append(f"ldp x{n}, x{n+1}, [sp, #{208+(n-9)*8}]")
++    lines.append("ldr x15, [sp, #256]")
+     for n in range(0, 8, 2):
+         lines.append(f"ldp x{n}, x{n+1}, [sp, #{n*8}]")
+-    lines += ["add sp, sp, #208", "br x16", ".p2align 3",
++    lines += ["add sp, sp, #272", "br x16", ".p2align 3",
+               ".Lresolver: .quad ArosResolveV8Import"]
+     for index, symbol in enumerate(symbols):
+         lines += [".p2align 4", f".globl {symbol}", f".type {symbol}, %function",

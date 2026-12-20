@@ -1,0 +1,21 @@
+diff --git a/build/config/aros/v8_library/v8_library_consumer_probe.cc b/build/config/aros/v8_library/v8_library_consumer_probe.cc
+index f0a160670..8b0a900c5 100644
+--- a/build/config/aros/v8_library/v8_library_consumer_probe.cc
++++ b/build/config/aros/v8_library/v8_library_consumer_probe.cc
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "v8/include/v8-version-string.h"
+ #include "v8/include/v8.h"
+ 
+ extern "C" void ArosKPutStr(const char*) asm("KPutStr");
+@@ -32,7 +33,7 @@ int main() {
+   ArosKPutStr(version);
+   ArosKPutStr("\n");
+ 
+-  if (!StringsEqual(version, "12.4.254")) {
++  if (!StringsEqual(version, V8_VERSION_STRING)) {
+     ArosKPutStr("[Chromium:shared-v8] unexpected V8 ABI version\n");
+     return 20;
+   }

@@ -1,0 +1,106 @@
+# Chromium 156 on AArch64 AROS
+
+This experimental build lives alongside the Chromium 124 baseline. Keep its
+source tree, SDK copy, output and runtime files separate. The main repository
+lock and the 124 patches do not apply here.
+
+## Inputs
+
+* [Terminills’ queue](https://github.com/terminills/chromium-aros-patches/tree/5215d5ccee72df3996b5b7fd61e7cf4f1629fdec/upgrade/156)
+  supplies Source793, Chromium 156.0.8078.96, V8 15.6.75.50, CEF and the
+  22 repository patches. Use its snapshot manifest and PINS.
+* [aros-web](https://github.com/terminills/aros-web/tree/e1a3322c4381522751a0f65040e7090ffd67555c)
+  supplies the V8 library interface and current embedder. The GN templates
+  derive from its native 156 configuration and the queue's ARM64 recipe.
+* Use a private Developer and tools pair from the same AROS build. The first
+  SDK snapshot was built from pomaros/aros-core at
+  a3dc0819f53076302ee35fb9162c6f1cfc46eb90. Keep COMPOSED-BUILD.json
+  alongside Developer. CORE names a local checkout containing that revision.
+* The Mac ARM64 host uses GN 2599, Chromium's pinned Clang and Rust tools
+  and the macOS SDK. The AROS compiler is Clang 20.1.0 with libc++.
+  Use the Node, TypeScript, Rust source and other DEPS inputs matching this
+  Chromium checkout, including its generated LASTCHANGE files.
+
+## Prepared workspace
+
+Run from the private build root. Set PORT to this directory, LLVM to the AROS
+toolchain root, L to the local dependency directory containing clang156,
+and GN to the host executable. Export these variables and SDK, TOOLS, CORE.
+Use absolute paths without spaces. Place the queue export at queues, the
+aros-web checkout at aros-web and the Chromium checkout at src. For each
+snapshot repository, check out its exact base and apply its patch with
+`git apply --index`. Mount the other checkouts at their paths under src.
+Keep these changes staged and the local overlays unstaged.
+
+```sh
+python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
+    --sdk "$SDK" --tools "$TOOLS"
+python3 src/cef/tools/translator.py --root-dir "$PWD/src/cef"
+python3 src/cef/tools/version_manager.py --update
+python3 src/cef/tools/version_manager.py --check
+"$PORT/build-probes" --rust
+"$PORT/check-resident"
+```
+
+Append `--check` to prepare.py to verify an existing setup. The script checks
+the manifest digest, all patch digests, bases and staged Git trees. This check
+does not inspect unrelated unstaged files or provision the DEPS checkout.
+The Rust probe applies the pinned AROS standard library changes to the private
+Chromium Rust toolchain. The CEF overlay refreshes only AROS API hashes for
+the native task handle. The consumer test uses the V8 headers for the expected
+version. Check the upstream patches again before moving these fixes forward.
+
+Generate the client import archives with `"$PORT/v8-imports"` and, if absent,
+`"$PORT/egl-imports"` in the private SDK. These helpers require a matching
+genmodule and headers. The resident check compiles the C++ bridge in a private
+copy using the pinned aros-web embedder and checks the vector configuration.
+
+```sh
+cd src
+"$GN" gen out/v8-arm64 --root-target=//v8:v8_monolith --root-pattern=//v8:v8_monolith
+"$GN" gen out/chrome-arm64 --root-target=//pomaros156:browser --root-pattern=//pomaros156:browser
+ninja -C out/v8-arm64 -j 6 v8_monolith
+ninja -C out/chrome-arm64 -j 3 obj/cef/libcef.a chrome:chrome
+```
+
+## Runtime checks
+
+Run `python3 "$PORT/build-thread.py"` from the workspace root to build an
+independent V8 thread and TLS test. Use the product repository's QEMU
+tools before testing identical binaries on hardware. Check the boot identity
+before and after each hardware run. An ABI probe cannot establish JavaScript
+execution, rendering, browser startup or CDM playback.
+
+The browser needs a matching resident v8.library in addition to libv8.a.
+Check the actual libc++ symbol imports against the resident exports and
+qualify the executable memory hooks before enabling JIT on hardware.
+Start JavaScript testing with the runtime flag --jitless. For this snapshot,
+the LinuxSO loader and CDM registration are x64-only. The ARM64 build omits
+that unused link dependency. No proprietary CDM is included.
+
+The [ARM64 import test](IMPORTS.md) covers the first resolution and cached
+dispatch for cppgc callers. Run `python3 "$PORT/build-js.py" --compile-only`
+to compile the JS harness and platform context. After building the engine,
+omit the option to attempt a direct link with its matching Rust archives.
+A successful guest run must print `V8 15.6.75.50 JavaScript 42` and exit 0.
+The direct test uses one thread and the interpreter. Qualify the resident
+library separately before launching the browser.
+
+## Match pthread to the guest
+
+For the December 19 test image with posixc.library SHA-256
+`548f90cd2054949f18c73c940e1e92f27e646cffeca24f71d1ecb71bc619a2c5`,
+the SDK built at a3dc0819f53 expects a newer runtime. In QEMU,
+Thread::StartSynchronously reached sem_wait and pthread_cond_timedwait,
+then attempted to call the absent __posixc_signal_wait vector (830).
+The four basic probes had passed without exercising this wait.
+
+For diagnostic runs against that image, build-thread.py and build-js.py accept
+`--link-sdk "$PWD/sdk5/Developer" --link-tools "$PWD/sdk5/tools"` with the
+older SDK from ba27f26ac9ee9dbe9a95f30d652a5046ffacecb5. This keeps the
+compile inputs intact. Replacing just libpthread.a produced the same thread
+binary as the complete older link SDK, SHA-256
+`60db8f3857a5a09fd34a0c907495150975f30bef0608e6ac21133ca49d0054ec`.
+It passed eight thread and thread-local storage checks in QEMU and on
+generation 27 hardware. Keep this override out of the product build.
+Repeat the default link and guest tests together on the updated runtime.

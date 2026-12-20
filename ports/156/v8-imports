@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 John Knipper
+set -eu
+: "${SDK:?}" "${TOOLS:?}" "${LLVM:?}"
+test ! -e "$SDK/lib/libv8.a" || { echo "libv8.a already exists" >&2; exit 1; }
+d=$(mktemp -d "$SDK/../v8-imports.XXXXXXXX")
+mkdir "$d/src" "$d/obj"
+conf=aros-web/libs/v8/v8.conf
+"$TOOLS/genmodule" -c "$conf" -d "$SDK/include" writeincludes v8 library
+"$TOOLS/genmodule" -c "$conf" -d "$d/src" -l "$d/src" writefiles v8 library
+cp aros-web/libs/v8/include/v8.h "$SDK/include/libraries/v8.h"
+for unit in v8_autoinit v8_getlibbase v8_regcall_stubs; do
+    "$LLVM/bin/clang" --target=aarch64-unknown-aros --sysroot="$SDK" -O2 \
+        -mcmodel=large -fno-pic -fno-pie -c "$d/src/$unit.c" -o "$d/obj/$unit.o"
+done
+"$LLVM/bin/llvm-ar" rcs "$d/libv8.a" "$d"/obj/v8_*.o
+"$LLVM/bin/llvm-nm" "$d/libv8.a" | grep ' T V8FindEngineSymbol'
+"$LLVM/bin/clang++" --target=aarch64-unknown-aros --sysroot="$SDK" -O2 -std=c++23 \
+    -mcmodel=large -fno-pic -fno-pie -c src/build/config/aros/v8_library/v8_import_resolver.cc \
+    -o "$d/resolver.o"
+ln "$d/libv8.a" "$SDK/lib/libv8.a"

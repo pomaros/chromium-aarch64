@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 John Knipper
+set -eu
+: "${SDK:?}" "${TOOLS:?}" "${LLVM:?}"
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+dst=$1
+mkdir -p "$dst"
+printf '%s\n' tramp_ints tramp_floats tramp_big tramp_variadic tramp_preserve > "$dst/imports"
+python3 src/build/config/aros/v8_library/generate_v8_imports.py --cpu arm64 \
+    --manifest "$dst/imports" --output "$dst/imports.S"
+"$LLVM/bin/clang" --target=aarch64-unknown-aros --sysroot="$SDK" -B"$TOOLS" \
+    -O2 -mcmodel=large -fno-pic -fno-pie -nix \
+    -Dg_tramp_import_count=g_v8_import_count -Dg_tramp_import_slots=g_v8_import_slots \
+    -Dg_tramp_import_names=g_v8_import_names -DArosResolveTrampImport=ArosResolveV8Import \
+    "$repo/probes/import_tramp_probe.c" "$repo/probes/import_tramp_preserve.S" \
+    "$dst/imports.S" -o "$dst/Tramp"

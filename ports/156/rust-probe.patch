@@ -1,0 +1,21 @@
+--- a/build-probe.py
++++ b/build-probe.py
+@@ -49,15 +49,15 @@
+         digest.update(path.read_bytes())
+ target = out / ('target-' + digest.hexdigest()[:16])
+ env = dict(os.environ, RUSTC_BOOTSTRAP='1', RUSTC=str(rust / 'bin/rustc'), CARGO_TARGET_DIR=str(target))
+-subprocess.run([str(rust / 'bin/cargo'), 'build', '-Zjson-target-spec', '-Zbuild-std=std,panic_abort', '--release', '--locked', '--target', str(here / 'x86_64-unknown-aros.json'), '--manifest-path', str(out / 'probe/Cargo.toml')], env=env, check=True)
++subprocess.run([str(rust / 'bin/cargo'), 'build', '-Zjson-target-spec', '-Zbuild-std=std,panic_abort', '--release', '--locked', '--target', str(here / 'aarch64-unknown-aros.json'), '--manifest-path', str(out / 'probe/Cargo.toml')], env=env, check=True)
+ objects = []
+ for source in sorted((out / 'probe/glue').glob('*.c')):
+     obj = source.with_suffix('.o')
+     subprocess.run([str(cc), '--sysroot=' + str(sdk), '-O2', '-Wall', '-Wextra', '-Werror', '-I' + str(sdk / 'include/aros/posixc'), '-I' + str(sdk / 'include/aros/stdc'), '-I' + str(sdk / 'include'), '-c', str(source), '-o', str(obj)], check=True)
+     objects.append(str(obj))
+-archive = target / 'x86_64-unknown-aros/release/libaros_std156_probe.a'
++archive = target / 'aarch64-unknown-aros/release/libaros_std156_probe.a'
+ exe = out / 'Rust156Probe'
+-subprocess.run([str(cc), '--sysroot=' + str(sdk), '-B' + str(sdk / 'lib') + '/', *objects, str(archive), '-lpthread', '-o', str(exe)], check=True)
++subprocess.run([str(cc), '--sysroot=' + str(sdk), '-B' + str(sdk.parent / 'tools') + '/', *objects, str(archive), '-lpthread', '-o', str(exe)], check=True)
+ print('Native compile/link PASS:', exe)
+ print('sha256:', hashlib.sha256(exe.read_bytes()).hexdigest())
+ print('Run Rust156Probe on AROS; compilation is not runtime validation.')

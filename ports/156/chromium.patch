@@ -1,0 +1,172 @@
+diff --git a/build/config/apple/sdk_info.py b/build/config/apple/sdk_info.py
+index 646cc5ed4..b64825378 100755
+--- a/build/config/apple/sdk_info.py
++++ b/build/config/apple/sdk_info.py
+@@ -62,6 +62,15 @@ def FillXcodeVersion(settings, developer_dir):
+         settings['xcode_build'] = version_plist['ProductBuildVersion']
+         return
+ 
++    developer = subprocess.check_output(['xcode-select', '-p'], text=True).strip()
++    if developer.endswith('/CommandLineTools'):
++        info = plistlib.loads(subprocess.check_output(
++            ['pkgutil','--pkg-info-plist','com.apple.pkg.CLTools_Executables']))
++        version = info['pkg-version']
++        formatted = FormatVersion('.'.join(version.split('.')[:3]))
++        settings.update(xcode_version=formatted, xcode_version_int=int(formatted),
++                        xcode_version_verbatim=version, xcode_build='CLT' + version)
++        return
+     lines = (
+         subprocess.check_output(['xcodebuild', '-version'])
+         .decode('UTF-8')
+@@ -98,6 +107,13 @@ def FillSDKPathAndVersion(settings, platform, xcode_version):
+         .decode('UTF-8')
+         .strip()
+     )
++    developer = subprocess.check_output(['xcode-select','-p'],text=True).strip()
++    if developer.endswith('/CommandLineTools') and platform == 'macosx':
++        settings['sdk_platform_path'] = developer
++        settings['toolchains_path'] = developer
++        settings['sdk_build'] = subprocess.check_output(
++            ['xcrun','-sdk',platform,'--show-sdk-build-version'], text=True).strip()
++        return
+     settings['sdk_platform_path'] = (
+         subprocess.check_output(
+             ['xcrun', '-sdk', platform, '--show-sdk-platform-path']
+diff --git a/build/config/aros/toolchain.gni b/build/config/aros/toolchain.gni
+index 53a02758f..311d994ed 100644
+--- a/build/config/aros/toolchain.gni
++++ b/build/config/aros/toolchain.gni
+@@ -1,5 +1,6 @@
+ # Native AROS cross compiler and SDK selection.
+ declare_args() {
+   aros_toolchain_root = ""
++  aros_tool_dir = ""
+   aros_sysroot = ""
+ }
+diff --git a/build/config/clang/BUILD.gn b/build/config/clang/BUILD.gn
+index 299504f39..5a4595351 100644
+--- a/build/config/clang/BUILD.gn
++++ b/build/config/clang/BUILD.gn
+@@ -171,7 +171,7 @@ group("llvm-symbolizer_data") {
+ }
+ 
+ template("clang_lib") {
+-  if (!defined(invoker.libname) || is_wasm) {
++  if (!defined(invoker.libname) || is_wasm || is_aros) {
+     not_needed(invoker, "*")
+ 
+     config(target_name) {
+diff --git a/build/config/compiler/BUILD.gn b/build/config/compiler/BUILD.gn
+index fdaf736f6..bd1707b89 100644
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -588,7 +588,7 @@ config("compiler") {
+   if (is_clang) {
+     # Flags for diagnostics.
+     cflags += [ "-fcolor-diagnostics" ]
+-    if (!is_wasm) {
++    if (!is_wasm && !is_aros) {
+       if (!is_win) {
+         cflags += [ "-fdiagnostics-show-inlining-chain" ]
+       } else {
+@@ -629,7 +629,7 @@ config("compiler") {
+     # The performance improvement does not seem worth the risk. See
+     # https://crbug.com/484082200 for background and https://crrev.com/c/7593035
+     # for discussion.
+-    if (!is_wasm) {
++    if (!is_wasm && !is_aros) {
+       cflags += [ "-fno-lifetime-dse" ]
+     }
+ 
+diff --git a/build/config/compiler_cpu_abi.gn b/build/config/compiler_cpu_abi.gn
+index ae62bab58..02dde65a7 100644
+--- a/build/config/compiler_cpu_abi.gn
++++ b/build/config/compiler_cpu_abi.gn
+@@ -83,7 +83,7 @@ if ((is_posix && !is_apple) || is_fuchsia) {
+       "-mfloat-abi=$arm_float_abi",
+     ]
+   } else if (current_cpu == "arm64") {
+-    if (is_clang && !is_android && !is_fuchsia && !is_chromeos_device) {
++    if (is_clang && !is_android && !is_fuchsia && !is_chromeos_device && !is_aros) {
+       cpu_abi_cflags += [ "--target=aarch64-linux-gnu" ]
+       cpu_abi_ldflags += [ "--target=aarch64-linux-gnu" ]
+     }
+diff --git a/build/config/mac/mac_sdk.gni b/build/config/mac/mac_sdk.gni
+index e2cf69fb9..447dfbd68 100644
+--- a/build/config/mac/mac_sdk.gni
++++ b/build/config/mac/mac_sdk.gni
+@@ -118,7 +118,11 @@ if (mac_sdk_path == "" && use_system_xcode) {
+   mac_sdk_path = _mac_sdk_result.sdk_path
+ }
+ 
+-if (use_system_xcode) {
++if (use_system_xcode && string_replace(xcode_build, "CLT", "") != xcode_build) {
++  mac_sdk_version = _mac_sdk_result.sdk_version
++  mac_sdk_build_version = _mac_sdk_result.sdk_build
++  mac_bin_path = "/Library/Developer/CommandLineTools/usr/bin/"
++} else if (use_system_xcode) {
+   # The tool will print the SDK path on the first line, and the version on the
+   # second line.
+   find_sdk_args = [
+diff --git a/build/config/sanitizers/sanitizers.gni b/build/config/sanitizers/sanitizers.gni
+index d06cc2953..f70a43d89 100644
+--- a/build/config/sanitizers/sanitizers.gni
++++ b/build/config/sanitizers/sanitizers.gni
+@@ -541,8 +541,10 @@ template("ubsan_hardening") {
+         # be usable even in release builds, i.e. as widely as possible.
+         # It's important not to have full-on UBSan workarounds activate
+         # just because we built support for a specific sanitizer.
+-        "-fsanitize-ignore-for-ubsan-feature=${invoker.sanitizer}",
+       ]
++      if (!is_aros) {
++        cflags += [ "-fsanitize-ignore-for-ubsan-feature=${invoker.sanitizer}" ]
++      }
+       if (defined(invoker.cflags)) {
+         cflags += invoker.cflags
+       }
+diff --git a/build/toolchain/aros/BUILD.gn b/build/toolchain/aros/BUILD.gn
+index 18034a103..bae7be565 100644
+--- a/build/toolchain/aros/BUILD.gn
++++ b/build/toolchain/aros/BUILD.gn
+@@ -64,8 +64,8 @@ foreach(_cpu,
+           "arm64",
+         ]) {
+   if (_cpu == "arm64") {
+-    _toolprefix = "$aros_toolchain_root/aarch64-aros-"
+-    _arch_flags = "-mcmodel=large -fno-pic -fno-pie"
++    _toolprefix = "$aros_toolchain_root/llvm-"
++    _arch_flags = "--target=aarch64-unknown-aros -mcmodel=large -fno-pic -fno-pie"
+   } else {
+     _toolprefix = "$aros_toolchain_root/x86_64-aros-"
+     _arch_flags = "-m64 -mcmodel=large -mno-red-zone -mno-ms-bitfields"
+@@ -78,8 +78,8 @@ foreach(_cpu,
+       # Keep the baseline before per-target flags: runtime-dispatched codec
+       # kernels must be able to select SVE/dot-product without changing the
+       # minimum CPU required by the rest of the engine.
+-      cc += " -march=armv8-a+crc+simd"
+-      cxx += " -march=armv8-a+crc+simd"
++      cc = "$aros_toolchain_root/clang -march=armv8-a+crc+simd"
++      cxx = "$aros_toolchain_root/clang++ -march=armv8-a+crc+simd"
+     }
+     ar = "${_toolprefix}ar"
+     ld = cxx
+@@ -102,12 +102,17 @@ foreach(_cpu,
+                     _allocation_operator_wraps + _pthread_archive +
+                     " -Wl,--force-group-allocation -Wl,-T${_relocatable_script}"
+ 
++    if (_cpu == "arm64") {
++      extra_ldflags = _arch_flags + " -nix -B$aros_tool_dir" + _sysroot_flag +
++                      _allocation_operator_wraps + _pthread_archive +
++                      " -Wl,--force-group-allocation -Wl,-T${_relocatable_script}"
++    }
++
+     toolchain_args = {
+       current_cpu = _cpu
+       current_os = "aros"
+-      is_clang = false
++      is_clang = _cpu == "arm64"
+       use_remoteexec = false
+-      use_goma = false
+       use_sysroot = false
+     }
+   }
