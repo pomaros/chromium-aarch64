@@ -85,7 +85,13 @@ def main():
                  a.tools / "genmodule", a.local / "clang156/bin/clang",
                  a.sdk / "lib/libpthread.a"):
         require(tool.is_file(), "Missing input " + str(tool))
-    for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch"):
+    dragonbox = src / "third_party/dragonbox/src"
+    require((dragonbox / "include/dragonbox/dragonbox.h").is_file() and
+            git(dragonbox, "rev-parse", "HEAD") ==
+            git(src, "rev-parse", ":third_party/dragonbox/src"),
+            "Provision the pinned third_party/dragonbox/src gitlink for V8")
+    for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch",
+                  "base-libcxx.patch"):
         overlay(src, patch, a.check)
     web_patch = upstream / "aros/aarch64-linuxso/aros-web-arm64-link.patch"
     require(hashlib.sha256(web_patch.read_bytes()).hexdigest() ==

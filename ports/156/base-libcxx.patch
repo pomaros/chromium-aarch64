@@ -1,0 +1,42 @@
+diff --git a/base/strings/string_util_impl_helpers.h b/base/strings/string_util_impl_helpers.h
+index 9b284611d..ec789c916 100644
+--- a/base/strings/string_util_impl_helpers.h
++++ b/base/strings/string_util_impl_helpers.h
+@@ -300,7 +300,7 @@ inline bool DoIsStringUTF8(std::string_view str) {
+ // Lookup table for fast ASCII case-insensitive comparison.
+ inline constexpr std::array<unsigned char, 256> kToLower = []() {
+   std::array<unsigned char, 256> table;
+-  std::ranges::iota(table, 0);
++  std::iota(table.begin(), table.end(), 0);
+   std::iota(table.begin() + size_t{'A'}, table.begin() + size_t{'Z'} + 1, 'a');
+   return table;
+ }();
+diff --git a/base/time/time_conversion_posix.cc b/base/time/time_conversion_posix.cc
+index b181243b2..f0aafb50f 100644
+--- a/base/time/time_conversion_posix.cc
++++ b/base/time/time_conversion_posix.cc
+@@ -52,7 +52,7 @@ Time Time::FromTimeVal(struct timeval t) {
+   // TODO(crbug.com/41405098): Handle negative values including Time::Min().
+ 
+   if (t.tv_usec == static_cast<suseconds_t>(Time::kMicrosecondsPerSecond) - 1 &&
+-      t.tv_sec == std::numeric_limits<time_t>::max()) {
++      t.tv_sec == std::numeric_limits<decltype(t.tv_sec)>::max()) {
+     return Max();
+   }
+ 
+@@ -69,11 +69,13 @@ struct timeval Time::ToTimeVal() const {
+ 
+   // TODO(crbug.com/41405098): Handle negative values including Time::Min().
+ 
++  // AROS uses unsigned seconds in timeval even though time_t is signed.
++  using SecondsField = decltype(timeval::tv_sec);
+   const int64_t us = us_ - kMicrosecondsFromWindowsToUnixEpoch;
+   return {
+       .tv_sec = is_max()
+-                    ? std::numeric_limits<time_t>::max()
+-                    : saturated_cast<time_t>(us / Time::kMicrosecondsPerSecond),
++                    ? std::numeric_limits<SecondsField>::max()
++                    : saturated_cast<SecondsField>(us / Time::kMicrosecondsPerSecond),
+       .tv_usec =
+           is_max()
+               ? static_cast<suseconds_t>(Time::kMicrosecondsPerSecond) - 1

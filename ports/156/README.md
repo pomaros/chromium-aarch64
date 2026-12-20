@@ -30,7 +30,12 @@ Use absolute paths without spaces. Place the queue export at queues, the
 aros-web checkout at aros-web and the Chromium checkout at src. For each
 snapshot repository, check out its exact base and apply its patch with
 `git apply --index`. Mount the other checkouts at their paths under src.
-Keep these changes staged and the local overlays unstaged.
+Keep these changes staged and the local overlays unstaged. Populate
+`src/third_party/dragonbox/src` from its DEPS gitlink before preparation.
+V8 conversions.cc includes it directly on both host and target.
+The base overlay uses the C++20 constexpr iterator form of iota and the
+actual timeval seconds type for saturation and the maximum time sentinel.
+On this SDK tv_sec is unsigned and time_t is signed.
 
 ```sh
 python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
