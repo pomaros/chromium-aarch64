@@ -61,6 +61,17 @@ them. The AROS compiler keeps its sanitizer trap flags.
 The bindgen overlay specifies the same target triple as the compiler.
 Otherwise a Mac build can emit Mach-O link names in the Rust bindings
 for the ELF allocator. Use the AROS SDK headers for those bindings.
+Bindgen also needs the pinned Clang resource include directory for
+stdarg.h when parsing dav1d and BoringSSL. The origin comparison overlay
+compares the sole CSPSource member explicitly to avoid a Clang 20 crash
+on the out-of-line defaulted equality operator.
+
+For a sparse source tree, include the policy YAML files under
+`components/policy/resources/templates`, UI assets under `ui/resources`
+and `ui/webui/resources`, and the D3 and Polymer bundles referenced in
+generated WebUI GRIT parts. Ninja discovers some of these inputs only
+after the first successful resource generation.
+
 The browser uses Chromium's per-platform defaults for Ozone and Aura.
 This enables both on AROS while keeping them out of the macOS host tools.
 Host precompiled headers are disabled because this toolchain treats the
