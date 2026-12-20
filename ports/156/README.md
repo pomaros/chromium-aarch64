@@ -69,6 +69,10 @@ compares the sole CSPSource member explicitly to avoid a Clang 20 crash
 on the out-of-line defaulted equality operator.
 The WebXR overlay defines the XRRigidTransform destructor in its .cc file,
 where gfx::Transform is complete when libc++ instantiates the deleter.
+Autofill and service workers spell out their optional fallback types.
+WebID reads the nested federation entity through a const pointer while
+the page owns it. This avoids cloning the entire metadata tree, which
+would instantiate Mojo cloning for libc++ vector<bool> proxy references.
 
 For a sparse source tree, include the policy YAML files under
 `components/policy/resources/templates`, UI assets under `ui/resources`

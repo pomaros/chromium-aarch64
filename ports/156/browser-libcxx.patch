@@ -1,0 +1,56 @@
+diff --git a/components/autofill/core/browser/payments/full_card_request.cc b/components/autofill/core/browser/payments/full_card_request.cc
+index 26fb4ce31..f29bc5778 100644
+--- a/components/autofill/core/browser/payments/full_card_request.cc
++++ b/components/autofill/core/browser/payments/full_card_request.cc
+@@ -132,7 +132,7 @@ void FullCardRequest::GetFullCardImpl(
+   request_->card = std::move(card);
+   request_->last_committed_primary_main_frame_origin =
+       last_committed_primary_main_frame_origin;
+-  request_->context_token = std::move(context_token).value_or({});
++  request_->context_token = std::move(context_token).value_or(std::string{});
+   request_->selected_challenge_option = std::move(selected_challenge_option);
+ 
+   should_unmask_card_ = request_->card.masked() ||
+diff --git a/content/browser/service_worker/service_worker_version.cc b/content/browser/service_worker/service_worker_version.cc
+index 663e1560c..015bc9704 100644
+--- a/content/browser/service_worker/service_worker_version.cc
++++ b/content/browser/service_worker/service_worker_version.cc
+@@ -875,7 +875,8 @@ bool ServiceWorkerVersion::FinishRequestWithFetchCount(int request_id,
+     }
+   } else {
+     // Equivalent to the previous, non-optional iterator behavior. Maybe unsafe.
+-    request_timeouts_.erase(request->timeout_iter.value_or({}));
++    request_timeouts_.erase(
++        request->timeout_iter.value_or(decltype(request_timeouts_)::iterator{}));
+   }
+   inflight_requests_.Remove(request_id);
+   // TODO(crbug.com/40864997): remove the following DCHECK when the cause
+diff --git a/content/browser/webid/document_metadata.cc b/content/browser/webid/document_metadata.cc
+index 6c1716476..3c7f41ef2 100644
+--- a/content/browser/webid/document_metadata.cc
++++ b/content/browser/webid/document_metadata.cc
+@@ -21,13 +21,13 @@ constexpr char kClientIdProperty[] = "clientId";
+ constexpr char kNonceProperty[] = "nonce";
+ constexpr char kFieldsProperty[] = "fields";
+ 
+-schema_org::mojom::EntityPtr GetEntityProperty(
++const schema_org::mojom::Entity* GetEntityProperty(
+     const schema_org::mojom::Entity& entity,
+     const std::string& name) {
+   for (const auto& property : entity.properties) {
+     if (property->name == name && property->values->is_entity_values() &&
+         !property->values->get_entity_values().empty()) {
+-      return property->values->get_entity_values()[0].Clone();
++      return property->values->get_entity_values()[0].get();
+     }
+   }
+   return nullptr;
+@@ -68,7 +68,7 @@ std::optional<blink::mojom::IdentityProviderGetParametersPtr> Parse(
+     return std::nullopt;
+   }
+ 
+-  auto federation = GetEntityProperty(entity, kFederationProperty);
++  const auto* federation = GetEntityProperty(entity, kFederationProperty);
+   if (!federation) {
+     return std::nullopt;
+   }
