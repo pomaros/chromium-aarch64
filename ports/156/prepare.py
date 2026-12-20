@@ -10,9 +10,9 @@ import shutil
 import subprocess
 
 HERE = Path(__file__).resolve().parent
-QUEUE = "5215d5ccee72df3996b5b7fd61e7cf4f1629fdec"
+QUEUE = "a6d174dad3b31063dccf291086af64584d314821"
 WEB = "e1a3322c4381522751a0f65040e7090ffd67555c"
-MANIFEST = "c272e59df0f2b377e92c03e6b697b5808c938db9832ae3c798dc6f58d8034f17"
+MANIFEST = "536e52549bad63e66c608fe31a0b124f06ee9b2a53352c87b8d1582eb14dcff5"
 
 
 def git(root, *args):
@@ -50,7 +50,7 @@ def overlay(repo, patch, check_only):
     if subprocess.run(cmd + ["--reverse", "--check", HERE / patch],
                       stderr=subprocess.DEVNULL).returncode == 0:
         return
-    require(not check_only, "Missing or modified overlay " + patch)
+    require(not check_only, "Missing or modified overlay " + str(patch))
     subprocess.run(cmd + ["--check", HERE / patch], check=True)
     subprocess.run(cmd + [HERE / patch], check=True)
 
@@ -85,8 +85,13 @@ def main():
                  a.tools / "genmodule", a.local / "clang156/bin/clang",
                  a.sdk / "lib/libpthread.a"):
         require(tool.is_file(), "Missing input " + str(tool))
-    for patch in ("chromium.patch", "v8-consumer.patch", "linuxso-x64.patch", "v8-preserve-most.patch"):
+    for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch"):
         overlay(src, patch, a.check)
+    web_patch = upstream / "aros/aarch64-linuxso/aros-web-arm64-link.patch"
+    require(hashlib.sha256(web_patch.read_bytes()).hexdigest() ==
+            "69ed57deaf63fb3c5c789795c557a7f3c38dd8ddc637a7ced5a630871967e24d",
+            "Unexpected ARM64 aros-web patch")
+    overlay(work / "aros-web", web_patch, a.check)
     overlay(src / "cef", "cef-api.patch", a.check)
     rust = work / "rust-arm64"
     if not rust.exists() and not a.check:

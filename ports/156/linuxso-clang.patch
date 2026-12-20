@@ -1,0 +1,30 @@
+diff --git a/compiler/linuxso/lso_syscall.c b/compiler/linuxso/lso_syscall.c
+index 5233825..60bfc31 100644
+--- a/compiler/linuxso/lso_syscall.c
++++ b/compiler/linuxso/lso_syscall.c
+@@ -100,8 +100,15 @@ void lso_guest_ranges_remove(struct LinuxSO *so)
+     ReleaseSemaphore(&lso_lock);
+ }
+ 
++#ifdef __clang__
++/* Compile this translation unit with -mgeneral-regs-only under Clang. */
++#define LSO_GPR
++#else
++#define LSO_GPR __attribute__((target("general-regs-only")))
++#endif
++
+ /* Integer prefix of ExceptionContext through CPSR; rounded to 16 bytes. */
+-static void __attribute__((target("general-regs-only")))
++static void LSO_GPR
+ copy_guest_frame(void *dst, const void *src)
+ {
+     volatile uint64_t *d = dst;
+@@ -112,7 +119,7 @@ copy_guest_frame(void *dst, const void *src)
+ }
+ #define GUEST_FRAME_SIZE 272
+ _Static_assert(offsetof(struct ExceptionContext, cpsr) == 264, "trap frame ABI");
+-static int __attribute__((target("general-regs-only")))
++static int LSO_GPR
+ ud_handler(struct ExceptionContext *regs, void *d1, void *d2)
+ {
+     uintptr_t pc = regs->pc;

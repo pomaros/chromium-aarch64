@@ -1,0 +1,134 @@
+diff --git a/compiler/linuxso/linuxso_intern.h b/compiler/linuxso/linuxso_intern.h
+index b222deb..e476688 100644
+--- a/compiler/linuxso/linuxso_intern.h
++++ b/compiler/linuxso/linuxso_intern.h
+@@ -189,7 +189,11 @@ struct LinuxSO {
+ 
+     /* .eh_frame registration with the program's libgcc */
+     void *eh_frame;
++#ifdef LSO_LLVM_UNWIND
++    size_t eh_size;
++#else
+     void *eh_object;                /* libgcc's opaque struct object */
++#endif
+ 
+     struct lso_tlsdesc_arg *tlsdesc_args;
+     struct MinList atexit;          /* struct lso_atexit, newest first */
+diff --git a/compiler/linuxso/lso_elf.c b/compiler/linuxso/lso_elf.c
+index 1ce27de..c401523 100644
+--- a/compiler/linuxso/lso_elf.c
++++ b/compiler/linuxso/lso_elf.c
+@@ -30,10 +30,36 @@ static int lso_debug = -1;
+ static char *lso_debug_path;             /* LINUXSO_DEBUG=<file>: also append there */
+ static unsigned int lso_next_tls_modid = 1;
+ 
++#ifdef LSO_LLVM_UNWIND
++/* LLVM libunwind registers individual FDEs. Bound the walk by sh_size:
++ * a linker need not append a zero record to this section. */
++extern void __register_frame(const void *);
++extern void __deregister_frame(const void *);
++
++static int visit_frames(const unsigned char *p, size_t remaining,
++                        void (*visit)(const void *))
++{
++    while (remaining)
++    {
++        uint32_t size, id;
++        if (remaining < sizeof(size)) return 0;
++        memcpy(&size, p, sizeof(size));
++        if (!size) return 1;
++        if (size < sizeof(id) || size > remaining - sizeof(size)) return 0;
++        memcpy(&id, p + sizeof(size), sizeof(id));
++        if (id && visit) visit(p);
++        p += sizeof(size) + size;
++        remaining -= sizeof(size) + size;
++    }
++    return 1;
++}
++#else
+ /* libgcc's frame registry (unwind-dw2-fde.c) */
+ extern void __register_frame_info(const void *begin, void *ob);
+ extern void *__deregister_frame_info(const void *begin);
+ 
++#endif
++
+ int linuxso_debug_enabled(void)
+ {
+     if (lso_debug < 0)
+@@ -486,13 +512,26 @@ static void free_object(struct LinuxSO *so)
+     }
+     if (so->alloc)
+         FreeMem(so->alloc, so->allocsize);
++#ifndef LSO_LLVM_UNWIND
+     if (so->eh_object)
+         FreeMem(so->eh_object, 64);
++#endif
+     FreeVec(so->path);
+     FreeVec(so->unixpath);
+     FreeMem(so, sizeof(*so));
+ }
+ 
++static void unregister_frames(struct LinuxSO *so)
++{
++#ifdef LSO_LLVM_UNWIND
++    if (so->eh_frame)
++        visit_frames(so->eh_frame, so->eh_size, __deregister_frame);
++#else
++    if (so->eh_frame && so->eh_object)
++        __deregister_frame_info(so->eh_frame);
++#endif
++}
++
+ struct LinuxSO *linuxso_open(const char *path, char *errbuf, size_t errlen)
+ {
+     struct LinuxSO *so;
+@@ -802,6 +841,16 @@ struct LinuxSO *linuxso_open(const char *path, char *errbuf, size_t errlen)
+                     if (sh[i].sh_name < sh[eh.e_shstrndx].sh_size &&
+                         strcmp(shstr + sh[i].sh_name, ".eh_frame") == 0 && sh[i].sh_addr)
+                     {
++#ifdef LSO_LLVM_UNWIND
++                        if (!mapped_range(so, so->base + sh[i].sh_addr, sh[i].sh_size) ||
++                            !visit_frames((const void *)(so->base + sh[i].sh_addr),
++                                          sh[i].sh_size, NULL))
++                        {
++                            seterr(errbuf, errlen, "%s: invalid .eh_frame section", path);
++                            goto fail;
++                        }
++                        so->eh_size = sh[i].sh_size;
++#endif
+                         so->eh_frame = (void *)(so->base + sh[i].sh_addr);
+                         break;
+                     }
+@@ -811,9 +860,13 @@ struct LinuxSO *linuxso_open(const char *path, char *errbuf, size_t errlen)
+     }
+     if (so->eh_frame)
+     {
++#ifdef LSO_LLVM_UNWIND
++        visit_frames(so->eh_frame, so->eh_size, __register_frame);
++#else
+         so->eh_object = AllocMem(64, MEMF_ANY | MEMF_CLEAR);
+         if (so->eh_object)
+             __register_frame_info(so->eh_frame, so->eh_object);
++#endif
+         LSO_DEBUG("  .eh_frame at %p registered", so->eh_frame);
+     }
+     else
+@@ -835,7 +888,7 @@ struct LinuxSO *linuxso_open(const char *path, char *errbuf, size_t errlen)
+         ObtainSemaphore(&lso_lock);
+         Remove((struct Node *)&so->node);
+         ReleaseSemaphore(&lso_lock);
+-        if (so->eh_frame && so->eh_object) __deregister_frame_info(so->eh_frame);
++        unregister_frames(so);
+         seterr(errbuf, errlen, "%s: guest executable range table full", path);
+         goto fail;
+     }
+@@ -896,8 +949,7 @@ int linuxso_close(struct LinuxSO *so)
+     Remove((struct Node *)&so->node);
+     ReleaseSemaphore(&lso_lock);
+ 
+-    if (so->eh_frame && so->eh_object)
+-        __deregister_frame_info(so->eh_frame);
++    unregister_frames(so);
+     LSO_DEBUG("%s: unloaded", so->path);
+     free_object(so);
+     return 0;

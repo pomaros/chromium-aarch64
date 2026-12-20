@@ -1,0 +1,83 @@
+# LinuxSO and LinuxHost on AArch64
+
+Chromium loads a shared object in the browser process. The object can call
+native callbacks and use the loader's TLS and relocation shims. LinuxHost
+runs a separate Linux executable in a restricted domain. The musl build used
+for Wine sends requests to a controller through the domain service mailbox.
+A raw Linux SVC fixture cannot replace that musl test. Keep the two execution
+paths independent and exercise both on the same VM kernel.
+
+## Build from the prepared workspace
+
+Use the environment in [README.md](README.md). GLIBC is the Linux ARM64
+sysroot with usr/include from Chromium's bullseye_arm64 entry in
+src/build/linux/sysroot_scripts/sysroots.json. MUSL is the served ARM64
+sysroot built for LinuxHost. Both arguments are optional. Omitting GLIBC
+skips the two glibc ABI fixtures. Omitting MUSL skips the LinuxHost probe.
+
+```sh
+out="$PWD/linuxso-arm64"
+python3 "$PORT/build-linuxso.py" "$out" --glibc "$GLIBC" --musl "$MUSL"
+```
+
+Use a new output directory. The script replays just compiler/linuxso from
+the four upstream patches, verifies all 22 files against the pinned replay
+manifest and applies the local changes. The upstream kernel patch targets
+another runtime. The common VM kernel hook is in pomaros/aros-core commit
+721da96163. The build does not modify the SDK. After testing, install into
+the private SDK copy used by the Chromium ARM64 graph.
+
+```sh
+cp "$out/compiler/linuxso/linuxso.h" "$SDK/include/"
+cp "$out/liblinuxso.a" "$SDK/lib/"
+```
+
+* Require a probe result of exactly 1. The VM returns -1 for an unclaimed
+  service. A truth test would mistake that for support.
+* Compile the syscall translation unit with Clang's -mgeneral-regs-only.
+  The assembly trampoline saves the SIMD state.
+* Use LSO_LLVM_UNWIND to register and deregister individual frame description
+  entries through LLVM libunwind. The default libgcc path stays available.
+* Use LSO_PAGE_PROTECT on the VM. Allocate image pages RW, relocate, clean
+  the instruction cache and change executable pages to RX before constructors.
+  Refuse a page shared by executable and writable segments. This covers the
+  ELF image, with no change to the guest mmap implementation.
+
+## VM regression, 20 December 2026
+
+The product bundle checks passed before testing the kernel change. Use
+qemu-product-check in isolated HVF guests with two CPUs and 3072 MiB.
+The test kernel used core base 7d5d8f12bd and the runtime change committed
+as 721da96163. Both guests used the same updated posixc.library. The image
+SHA-256 was 12b8282368db62b3c8782a9bb5ea1d99caaba7d303838d4299168659e3e62ab7.
+Rebuild LinuxHost from wincompat-aros 8f910c0 with the VM's matching headers
+and SDK. The old November executable crashed at startup with both kernels.
+Build NativeSvc as described in developer/debug/test/kernel/native_svc.
+Copy the binaries and fixtures to VMWORK0 and name musl-host there as host.
+
+On the original kernel, `Reject VMWORK0:raw.so SVC` reported the missing
+hook. The LinuxHost test below succeeded on both kernels. On the modified
+kernel these commands passed in sequence in one boot.
+
+| Command from VMWORK0 | Verified result |
+| --- | --- |
+| NativeSvc | Decline, accept and remove a native handler |
+| Probe VMWORK0:raw.so | GPRs, SIMD, flags and ENOSYS |
+| Probe VMWORK0:gnu.so | GNU hash, constructors, TLS, pthreads, stat and destructor |
+| Probe VMWORK0:sysv.so | Same checks with SysV hash |
+| Concurrent VMWORK0:raw.so 20 | Four threads, 80 load/call/close cycles |
+| Concurrent VMWORK0:tls-only.so 1 | Four threads, first-use TLS |
+| Reject VMWORK0:missing.so intentionally_missing_symbol | Missing symbol reported |
+| Reject VMWORK0:wx.so writable | Writable executable page rejected |
+| LinuxHost --served --root VMWORK0: --log VMWORK0:lx.log -- /host | Type VMWORK0:lx.log prints LINUXHOST PASS. PID, thread creation, join, TLS and write passed. |
+
+Two clean builds produced byte-identical copies of the archive and all ten
+test binaries and fixtures. Archive SHA-256 was
+a9a8426eea8448a313ab008678096c47983f28a4f97c31714dd8f098d8e1f649.
+The SDK6 V8 thread test also passed 8/8 on this VM configuration.
+
+The tests cover sequential coexistence. They do not establish simultaneous
+Wine and browser execution, full browser parity, hardware behavior, CDM
+playback or C++ exception propagation across the guest boundary. Clang
+rejected -mtls-dialect=trad on this target, so the traditional TLS variant
+remains untested.

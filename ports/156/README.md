@@ -6,7 +6,7 @@ lock and the 124 patches do not apply here.
 
 ## Inputs
 
-* [Terminills’ queue](https://github.com/terminills/chromium-aros-patches/tree/5215d5ccee72df3996b5b7fd61e7cf4f1629fdec/upgrade/156)
+* [Terminills’ queue](https://github.com/terminills/chromium-aros-patches/tree/a6d174dad3b31063dccf291086af64584d314821/upgrade/156)
   supplies Source793, Chromium 156.0.8078.96, V8 15.6.75.50, CEF and the
   22 repository patches. Use its snapshot manifest and PINS.
 * [aros-web](https://github.com/terminills/aros-web/tree/e1a3322c4381522751a0f65040e7090ffd67555c)
@@ -50,6 +50,9 @@ Chromium Rust toolchain. The CEF overlay refreshes only AROS API hashes for
 the native task handle. The consumer test uses the V8 headers for the expected
 version. Check the upstream patches again before moving these fixes forward.
 
+Build [LinuxSO and the native probes](LINUXSO.md) with the pinned queue.
+Install the verified header and archive in the private SDK before linking.
+
 Generate the client import archives with `"$PORT/v8-imports"` and, if absent,
 `"$PORT/egl-imports"` in the private SDK. These helpers require a matching
 genmodule and headers. The resident check compiles the C++ bridge in a private
@@ -74,9 +77,9 @@ execution, rendering, browser startup or CDM playback.
 The browser needs a matching resident v8.library in addition to libv8.a.
 Check the actual libc++ symbol imports against the resident exports and
 qualify the executable memory hooks before enabling JIT on hardware.
-Start JavaScript testing with the runtime flag --jitless. For this snapshot,
-the LinuxSO loader and CDM registration are x64-only. The ARM64 build omits
-that unused link dependency. No proprietary CDM is included.
+Start JavaScript testing with the runtime flag --jitless. The ARM64 build
+links LinuxSO. CDM registration still has x64 guards. No proprietary CDM
+is included.
 
 The [ARM64 import test](IMPORTS.md) covers the first resolution and cached
 dispatch for cppgc callers. Run `python3 "$PORT/build-js.py" --compile-only`

@@ -1,0 +1,86 @@
+diff --git a/compiler/linuxso/lso_elf.c b/compiler/linuxso/lso_elf.c
+index c401523..232d5d6 100644
+--- a/compiler/linuxso/lso_elf.c
++++ b/compiler/linuxso/lso_elf.c
+@@ -7,6 +7,10 @@
+ */
+ 
+ #include <proto/exec.h>
++#ifdef LSO_PAGE_PROTECT
++#include <proto/kernel.h>
++#include <aros/kernel.h>
++#endif
+ #include <proto/dos.h>
+ #include <exec/memory.h>
+ #include <aros/debug.h>
+@@ -511,7 +515,14 @@ static void free_object(struct LinuxSO *so)
+         FreeVec(arg);
+     }
+     if (so->alloc)
++    {
++#ifdef LSO_PAGE_PROTECT
++        APTR KernelBase = OpenResource("kernel.resource");
++        KrnFreePages(so->alloc, so->allocsize);
++#else
+         FreeMem(so->alloc, so->allocsize);
++#endif
++    }
+ #ifndef LSO_LLVM_UNWIND
+     if (so->eh_object)
+         FreeMem(so->eh_object, 64);
+@@ -629,9 +640,22 @@ struct LinuxSO *linuxso_open(const char *path, char *errbuf, size_t errlen)
+         goto fail;
+     }
+     so->mapsize = hi - lo;
++#ifdef LSO_PAGE_PROTECT
++    APTR KernelBase = OpenResource("kernel.resource");
++    intptr_t op = KernelBase ? KrnGetSystemAttr(KATTR_PageProtect) : -1;
++    if (!op || op == -1 || !so->mapsize || so->mapsize > UINT32_MAX)
++    {
++        seterr(errbuf, errlen, "%s: cannot protect image pages", path);
++        goto fail;
++    }
++    so->allocsize = so->mapsize;
++    so->alloc = KrnAllocPages(NULL, so->allocsize, MEMF_PUBLIC | MEMF_EXECUTABLE);
++    if (so->alloc)
++        memset(so->alloc, 0, so->allocsize);
++#else
+     so->allocsize = so->mapsize + LSO_PAGE;
+-    /* Plain exec memory is executable on every AROS target LoadSeg works on. */
+     so->alloc = AllocMem(so->allocsize, MEMF_ANY | MEMF_CLEAR);
++#endif
+     if (!so->alloc)
+     {
+         seterr(errbuf, errlen, "%s: cannot allocate %lu bytes for the image",
+@@ -826,6 +850,31 @@ struct LinuxSO *linuxso_open(const char *path, char *errbuf, size_t errlen)
+     CacheClearE((APTR)(so->base + lo), so->mapsize, CACRF_ClearD | CACRF_ClearI);
+ #endif
+ 
++#ifdef LSO_PAGE_PROTECT
++    /* The image starts RW/NX. Seal text before any guest code can run. */
++    for (int x = 0; x < so->nseg; ++x)
++    {
++        uintptr_t start = so->seg[x].start, end = so->seg[x].end;
++        if (!(so->seg[x].flags & LSO_PF_X) || start == end)
++            continue;
++        for (int w = 0; w < so->nseg; ++w)
++        {
++            if ((so->seg[w].flags & LSO_PF_W) &&
++                start < so->seg[w].end && so->seg[w].start < end)
++            {
++                seterr(errbuf, errlen, "%s: writable executable page", path);
++                goto fail;
++            }
++        }
++        if (!((KRN_PageProtect)op)((void *)start, end - start,
++                                  MAP_Readable | MAP_Executable))
++        {
++            seterr(errbuf, errlen, "%s: cannot seal executable pages", path);
++            goto fail;
++        }
++    }
++#endif
++
+     /* .eh_frame: let the program's libgcc unwind through the object */
+     if (eh.e_shoff && eh.e_shentsize == sizeof(lso_Shdr) && eh.e_shnum && eh.e_shnum < 512 &&
+         eh.e_shstrndx < eh.e_shnum)

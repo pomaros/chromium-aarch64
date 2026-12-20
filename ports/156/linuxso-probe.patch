@@ -1,0 +1,13 @@
+diff --git a/compiler/linuxso/lso_syscall.c b/compiler/linuxso/lso_syscall.c
+index 894a16d..5233825 100644
+--- a/compiler/linuxso/lso_syscall.c
++++ b/compiler/linuxso/lso_syscall.c
+@@ -190,7 +190,7 @@ int lso_syscall_trap_install(void)
+ #endif
+     trap_KernelBase = KernelBase;
+ #if defined(__aarch64__)
+-    if (trap_handle && !lso_syscall_probe())
++    if (trap_handle && lso_syscall_probe() != 1)
+     {
+         KrnRemExceptionHandler(trap_handle);
+         trap_handle = NULL;
