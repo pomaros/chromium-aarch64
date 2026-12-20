@@ -1,0 +1,13 @@
+diff --git a/scripts/build/esbuild.js b/scripts/build/esbuild.js
+index b7b8a313..76ba62ab 100644
+--- a/scripts/build/esbuild.js
++++ b/scripts/build/esbuild.js
+@@ -108,6 +108,8 @@ const plugin = {
+ 
+ try {
+   const result = await esbuild.build({
++    // Keep source paths relative to rootDir when DevTools is a symlink.
++    preserveSymlinks: true,
+     entryPoints,
+     outfile,
+     bundle: true,

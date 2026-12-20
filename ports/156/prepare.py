@@ -93,6 +93,12 @@ def main():
     for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch",
                   "base-libcxx.patch"):
         overlay(src, patch, a.check)
+    devtools = src / "third_party/devtools-frontend/src"
+    if devtools.is_symlink():
+        require(git(devtools, "rev-parse", "HEAD") ==
+                git(src, "rev-parse", ":third_party/devtools-frontend/src"),
+                "Unexpected DevTools revision")
+        overlay(devtools, "devtools-symlinks.patch", a.check)
     web_patch = upstream / "aros/aarch64-linuxso/aros-web-arm64-link.patch"
     require(hashlib.sha256(web_patch.read_bytes()).hexdigest() ==
             "69ed57deaf63fb3c5c789795c557a7f3c38dd8ddc637a7ced5a630871967e24d",

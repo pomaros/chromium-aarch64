@@ -36,6 +36,9 @@ V8 conversions.cc includes it directly on both host and target.
 The base overlay uses the C++20 constexpr iterator form of iota and the
 actual timeval seconds type for saturation and the maximum time sentinel.
 On this SDK tv_sec is unsigned and time_t is signed.
+For a symlinked DevTools checkout use a dedicated copy of the pinned
+dependency. The esbuild overlay preserves source paths so the plugin can
+find generated locales.js under the matching Chromium output directory.
 
 ```sh
 python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
