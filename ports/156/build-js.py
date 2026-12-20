@@ -44,6 +44,17 @@ if not args.compile_only:
     monolith = gn / "obj/v8/libv8_monolith.a"
     if not monolith.is_file():
         raise SystemExit("Build v8_monolith first")
+    # Temporal pulls in the native Rust standard library. Match the glue
+    # built by the pinned aros-web/libs/v8/mmakefile.src.
+    glue = []
+    for name in ("aros_env_glue", "aros_fs_glue", "aros_net_glue",
+                 "aros_process_glue", "aros_sync_glue", "aros_thread_glue",
+                 "library_args"):
+        source = work / "aros-web/libs/v8/engine/rust" / (name + ".c")
+        obj = out / (name + ".o")
+        subprocess.run([llvm / "bin/clang", *flags, "-O2", "-nix",
+                        "-c", source, "-o", obj], check=True)
+        glue.append(obj)
     rust = out / "v8-rust.rsp"
     subprocess.run([sys.executable, "aros-web/build/v8-rust-libraries.py", gn, rust],
                    check=True)
@@ -51,6 +62,6 @@ if not args.compile_only:
     subprocess.run([cmd[0], *flags, "-B" + str(link_tools), "-nix",
                     "-Wl,--force-group-allocation",
                     "-Wl,-T,src/build/toolchain/aros/aros-relocatable.lds", out / "javascript.o",
-                    out / "context.o", monolith, "-Wl,@" + str(rust),
+                    out / "context.o", *glue, monolith, "-Wl,@" + str(rust),
                     "-lpthread", "-ldebug", "-lm", "-o", out / "javascript"],
                    check=True)

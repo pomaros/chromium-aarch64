@@ -1,0 +1,13 @@
+diff --git a/skia/BUILD.gn b/skia/BUILD.gn
+index 946ffd2a5..4492d2c6d 100644
+--- a/skia/BUILD.gn
++++ b/skia/BUILD.gn
+@@ -62,7 +62,7 @@ config("skia_config") {
+   defines = [
+     "SK_ENABLE_SKSL",
+     "SK_UNTIL_CRBUG_1187654_IS_FIXED",
+-    "SK_USER_CONFIG_HEADER=\"../../skia/config/SkUserConfig.h\"",
++    "SK_USER_CONFIG_HEADER=\"skia/config/SkUserConfig.h\"",
+     "SK_USE_PARTITION_ALLOC",
+     "SK_WIN_FONTMGR_NO_SIMULATIONS",
+ 

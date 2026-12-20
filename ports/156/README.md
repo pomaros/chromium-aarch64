@@ -39,6 +39,13 @@ On this SDK tv_sec is unsigned and time_t is signed.
 For a symlinked DevTools checkout use a dedicated copy of the pinned
 dependency. The esbuild overlay preserves source paths so the plugin can
 find generated locales.js under the matching Chromium output directory.
+Skia looks up SkUserConfig.h from the Chromium include root so that a
+symlinked third_party/skia can live on another volume. The V8 overlay
+limits the sanitizer callback headers to the Linux crash handler that uses
+them. The AROS compiler keeps its sanitizer trap flags.
+The bindgen overlay specifies the same target triple as the compiler.
+Otherwise a Mac build can emit Mach-O link names in the Rust bindings
+for the ELF allocator.
 
 ```sh
 python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
@@ -92,7 +99,8 @@ is included.
 The [ARM64 import test](IMPORTS.md) covers the first resolution and cached
 dispatch for cppgc callers. Run `python3 "$PORT/build-js.py" --compile-only`
 to compile the JS harness and platform context. After building the engine,
-omit the option to attempt a direct link with its matching Rust archives.
+omit the option to link with the matching Rust archives and the seven
+native support files from aros-web/libs/v8/engine/rust.
 A successful guest run must print `V8 15.6.75.50 JavaScript 42` and exit 0.
 The direct test uses one thread and the interpreter. Qualify the resident
 library separately before launching the browser.

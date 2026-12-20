@@ -1,0 +1,20 @@
+diff --git a/src/sandbox/testing.cc b/src/sandbox/testing.cc
+index c459abf8..a7c101c7 100644
+--- a/src/sandbox/testing.cc
++++ b/src/sandbox/testing.cc
+@@ -44,7 +44,6 @@
+ #include <unistd.h>
+ 
+ #include "src/base/platform/platform-linux.h"
+-#endif  // V8_OS_LINUX
+ 
+ #if defined(V8_USE_ADDRESS_SANITIZER)
+ #include <sanitizer/asan_interface.h>
+@@ -55,6 +54,7 @@
+ #define V8_USE_ANY_SANITIZER 1
+ #include <sanitizer/common_interface_defs.h>
+ #endif
++#endif  // V8_OS_LINUX
+ 
+ #if defined(V8_ENABLE_SANDBOX) && defined(V8_ENABLE_MEMORY_CORRUPTION_API)
+ #include "src/sandbox/external-strings-cage.h"
