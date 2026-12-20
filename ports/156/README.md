@@ -46,6 +46,8 @@ them. The AROS compiler keeps its sanitizer trap flags.
 The bindgen overlay specifies the same target triple as the compiler.
 Otherwise a Mac build can emit Mach-O link names in the Rust bindings
 for the ELF allocator. Use the AROS SDK headers for those bindings.
+The browser uses Chromium's per-platform defaults for Ozone and Aura.
+This enables both on AROS while keeping them out of the macOS host tools.
 Host precompiled headers are disabled because this toolchain treats the
 C++ header invocation with a module name as a module interface.
 V8 declares its constant-initialized trap guard with constinit so Clang
@@ -106,7 +108,14 @@ dispatch for cppgc callers. Run `python3 "$PORT/build-js.py" --compile-only`
 to compile the JS harness and platform context. After building the engine,
 omit the option to link with the matching Rust archives and the seven
 native support files from aros-web/libs/v8/engine/rust.
-A successful guest run must print `V8 15.6.75.50 JavaScript 42` and exit 0.
+Install the executable as VMWORK0:V8Eval and run `Stack 4194304` in the
+same shell before `VMWORK0:V8Eval`. With the default stack the test returned
+a RangeError. With 4 MiB the same binary printed
+`V8 15.6.75.50 JavaScript 42` in a two-CPU QEMU HVF guest on 20 December.
+The binary SHA-256 was
+`f84c506aa7bcfa600a21f22117aff9ed62d4b97e50ea9bfadeeef8953c0d7d79` and
+the v8_monolith archive SHA-256 was
+`f4128ac4106f1bbeba0e7afb980c22ebc6c6d416bb4a15d98871988c1af4122c`.
 The direct test uses one thread and the interpreter. Qualify the resident
 library separately before launching the browser.
 
