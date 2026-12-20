@@ -1,0 +1,14 @@
+--- a/third_party/farmhash/BUILD.gn
++++ b/third_party/farmhash/BUILD.gn
+@@ -15,6 +15,11 @@
+ }
+ 
+ source_set("farmhash") {
++  if (is_aros && current_cpu == "arm64") {
++    # Clang provides bswap builtins. The SDK has no glibc byteswap.h.
++    defines = [ "FARMHASH_LITTLE_ENDIAN=1" ]
++  }
++
+   public = [ "src/src/farmhash.h" ]
+ 
+   sources = [ "src/src/farmhash.cc" ]

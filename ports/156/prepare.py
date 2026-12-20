@@ -85,18 +85,24 @@ def main():
                  a.tools / "genmodule", a.local / "clang156/bin/clang",
                  a.sdk / "lib/libpthread.a"):
         require(tool.is_file(), "Missing input " + str(tool))
-    dragonbox = src / "third_party/dragonbox/src"
-    require((dragonbox / "include/dragonbox/dragonbox.h").is_file() and
-            git(dragonbox, "rev-parse", "HEAD") ==
-            git(src, "rev-parse", ":third_party/dragonbox/src"),
-            "Provision the pinned third_party/dragonbox/src gitlink for V8")
+    for name, header in (("dragonbox", "dragonbox/dragonbox.h"), ("fxdiv", "fxdiv.h")):
+        path = f"third_party/{name}/src"
+        dep = src / path
+        require((dep / "include" / header).is_file() and
+                git(dep, "rev-parse", "HEAD") == git(src, "rev-parse", ":" + path),
+                "Provision the pinned gitlink at " + path)
+    dawn = src / "third_party/dawn"
+    go = dawn / "tools/golang/mac-arm64/bin/go"
+    require(go.is_file() and "go1.26.6" in subprocess.check_output(
+        [go, "version"], text=True).split(), "Provision Dawn's mac-arm64 Go 1.26.6")
     for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch",
                   "base-libcxx.patch", "skia-user-config.patch", "skia-optional-point.patch",
-                  "aros-bindgen.patch"):
+                  "aros-bindgen.patch", "farmhash-arm64.patch"):
         overlay(src, patch, a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
-    overlay(src / "third_party/dawn", "dawn-generator-paths.patch", a.check)
+    overlay(dawn, "dawn-generator-paths.patch", a.check)
+    overlay(dawn, "dawn-go-path.patch", a.check)
     devtools = src / "third_party/devtools-frontend/src"
     if devtools.is_symlink():
         require(git(devtools, "rev-parse", "HEAD") ==

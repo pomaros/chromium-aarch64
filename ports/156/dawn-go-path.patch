@@ -1,0 +1,13 @@
+diff --git a/tools/generate-sources-gn.py b/tools/generate-sources-gn.py
+index 85d11bbd8..3e7ab8102 100644
+--- a/tools/generate-sources-gn.py
++++ b/tools/generate-sources-gn.py
+@@ -30,7 +30,7 @@ import os
+ import subprocess
+ import sys
+ 
+-SCRIPT_DIR = os.path.dirname(__file__)
++SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+ CMD_DIR = os.path.join(SCRIPT_DIR, 'src', 'cmd')
+ DAWN_ROOT = os.path.realpath(os.path.join(SCRIPT_DIR, '..'))
+ 

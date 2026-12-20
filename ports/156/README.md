@@ -33,6 +33,12 @@ snapshot repository, check out its exact base and apply its patch with
 Keep these changes staged and the local overlays unstaged. Populate
 `src/third_party/dragonbox/src` from its DEPS gitlink before preparation.
 V8 conversions.cc includes it directly on both host and target.
+Populate `src/third_party/fxdiv/src` from its DEPS gitlink for pthreadpool.
+For Dawn, unpack the CIPD package `infra/3pp/tools/go/mac-arm64` at
+`version:3@1.26.6` into `src/third_party/dawn/tools/golang/mac-arm64`.
+The Dawn script resolves the Go command directory against the same physical
+checkout as its module root. FarmHash uses Clang's byte-swap builtins
+with the AROS ARM64 little-endian configuration.
 The base overlay uses the C++20 constexpr iterator form of iota and the
 actual timeval seconds type for saturation and the maximum time sentinel.
 On this SDK tv_sec is unsigned and time_t is signed.
