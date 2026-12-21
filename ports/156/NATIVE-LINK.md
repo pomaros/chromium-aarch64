@@ -10,7 +10,7 @@ the overlays, reapply prepare.py and refresh the affected Ninja targets.
 python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
     --sdk "$SDK" --tools "$TOOLS" --check
 ninja -C src/out/v8-arm64 -j 3 v8_monolith
-ninja -C src/out/chrome-arm64 -j 3 obj/cef/libcef.a chrome
+ninja -C "src/out/${AROS_CHROMIUM_PROFILE:-chrome}-arm64" -j 3 obj/cef/libcef.a chrome
 build=$(mktemp -d "$PWD/native156.XXXXXXXX")
 "$PORT/build-engine-support" "$build/support"
 python3 "$PORT/link-native.py" v8 "$build/v8"
@@ -112,6 +112,25 @@ cp "$PORT/probes/playback.html" "$site/"
 touch "$site/log"
 ffmpeg -v error -f lavfi -i testsrc2=size=480x270:rate=24 -t 4 -an \
     -c:v libvpx-vp9 -pix_fmt yuv420p -g 24 "$site/video.webm"
+```
+
+For the [media profile](README.md#optional-avc-and-aac-build), generate
+a fragmented MP4 in the same site directory. The page selects the MP4
+source with `playback.html?mp4`.
+It requests AVC baseline level 3.0 and AAC-LC. The video element is muted.
+Check audio output separately.
+
+```sh
+ffmpeg -v error -f lavfi -i testsrc2=size=480x270:rate=24 \
+    -f lavfi -i sine=frequency=440:sample_rate=48000 -t 4 \
+    -c:v libx264 -profile:v baseline -level 3.0 -g 24 -pix_fmt yuv420p \
+    -c:a aac -b:a 96k -movflags +frag_keyframe+empty_moov+default_base_moof \
+    "$site/video.mp4"
+```
+
+Start the server from the same shell.
+
+```sh
 python3 -u -m http.server 19857 --bind 127.0.0.1 --directory "$site"
 ```
 

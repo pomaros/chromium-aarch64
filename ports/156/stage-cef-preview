@@ -3,13 +3,17 @@
 # Copyright (c) 2026 John Knipper
 # Run from the isolated Chromium workspace.
 set -euo pipefail
+case "${AROS_CHROMIUM_PROFILE:-chrome}" in
+    chrome|media) ;;
+    *) echo "Expected AROS_CHROMIUM_PROFILE=chrome or media" >&2; exit 2 ;;
+esac
 if [[ $# != 4 ]]; then
     echo "Usage: $0 support-directory cef-blink.library v8.library new-directory" >&2
     exit 2
 fi
 support=$1
 dest=$4
-assets=src/out/chrome-arm64
+assets=src/out/${AROS_CHROMIUM_PROFILE:-chrome}-arm64
 (cd "$support" && shasum -c support.sha256)
 mkdir "$dest"
 mkdir -p "$dest/CEF/locales"

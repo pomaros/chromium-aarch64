@@ -1,0 +1,19 @@
+--- a/components/cdm/common/cdm_manifest.cc
++++ b/components/cdm/common/cdm_manifest.cc
+@@ -229,7 +229,16 @@
+     if (codec == kCdmSupportedCodecVp8) {
+       result.emplace(media::VideoCodec::kVP8, kAllProfiles);
+     } else if (codec == kCdmSupportedCodecVp9) {
++#if defined(__AROS__) && defined(__aarch64__)
++      result.insert_or_assign(media::VideoCodec::kVP9, kAllProfiles);
++    } else if (codec == "vp9.0") {
++      // The ARM64 Linux CDM manifest uses the legacy WebM spelling.
++      // It declares profile 0 only. Prefer an explicit vp09 if both occur.
++      result.emplace(media::VideoCodec::kVP9,
++                     media::VideoCodecInfo({media::VP9PROFILE_PROFILE0}));
++#else
+       result.emplace(media::VideoCodec::kVP9, kAllProfiles);
++#endif
+     } else if (codec == kCdmSupportedCodecAv1) {
+       result.emplace(media::VideoCodec::kAV1, kAllProfiles);
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS)

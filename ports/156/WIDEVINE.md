@@ -24,8 +24,9 @@ Check that `file` reports a 64-bit little-endian AArch64 ELF shared object.
 Use the original manifest from the same package. Its module version 4,
 interface 10 and host 10 match the pinned Chromium headers in
 `media/cdm/api/content_decryption_module.h` and
-`media/cdm/supported_cdm_versions.h`. Module loading, service acceptance
-and playback are unverified.
+`media/cdm/supported_cdm_versions.h`. The ARM64 manifest parser also accepts
+the legacy `vp9.0` spelling for VP9 profile 0. Keep the vendor manifest
+unchanged. An explicit `vp09` entry retains its normal profile set.
 
 Place the following tree in the host's assets directory alongside
 `resources.pak`. For the standalone layout that is beside Chrome.
@@ -97,7 +98,9 @@ No account, license request or external media is involved.
 Check that the page reports a secure context and finishes with
 `Probe = done`. The MSE entries give the result of `isTypeSupported`
 for each container and codec. The EME rows request a key system and try
-to create MediaKeys. Record the results for both Clear Key and Widevine.
+to create MediaKeys. A failure at `access` means the browser rejected the
+configuration. A failure at `createMediaKeys` means it accepted the
+configuration but could not initialize the keys. Record the results for both Clear Key and Widevine.
 A rejected configuration can also indicate a missing decoder. Compare
 against the MSE rows before attributing a failure to the CDM. Creating
 MediaKeys alone cannot establish that a streaming title plays.

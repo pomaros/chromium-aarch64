@@ -3,11 +3,15 @@
 # Copyright (c) 2026 John Knipper
 # Build the AROS CEF facade, the matching test clients and the Vulkan loader.
 set -euo pipefail
+case "${AROS_CHROMIUM_PROFILE:-chrome}" in
+    chrome|media) ;;
+    *) echo "Expected AROS_CHROMIUM_PROFILE=chrome or media" >&2; exit 2 ;;
+esac
 : "${CORE:?}" "${SDK:?}" "${LLVM:?}" "${TOOLS:?}"
 work=$PWD
 port=$(cd "$(dirname "$0")" && pwd)
 top=$work/aros-web/libs
-out=$work/src/out/chrome-arm64
+out=$work/src/out/${AROS_CHROMIUM_PROFILE:-chrome}-arm64
 mkdir "${1:?new output directory}"
 cd "$1"
 rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["core_revision"])' "$SDK/../COMPOSED-BUILD.json")

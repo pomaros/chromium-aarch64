@@ -20,6 +20,7 @@ function report(label, value) {
 async function check() {
   report("Secure context", isSecureContext);
   const formats = [
+    ["VP8", "webm", 'video/webm; codecs="vp8"'],
     ["VP9", "webm", 'video/webm; codecs="vp9"'],
     ["AVC", "cenc", 'video/mp4; codecs="avc1.42E01E"'],
     ["AV1 WebM", "webm", 'video/webm; codecs="av01.0.04M.08"'],
@@ -37,14 +38,16 @@ async function check() {
   for (const keySystem of ["org.w3.clearkey", "com.widevine.alpha"]) {
     for (const [label, init, contentType] of formats) {
       const prefix = keySystem + " " + label;
+      let stage = "access";
       try {
         const access = await navigator.requestMediaKeySystemAccess(keySystem, [{
           initDataTypes: [init], videoCapabilities: [{contentType}]
         }]);
+        stage = "createMediaKeys";
         await access.createMediaKeys();
         report(prefix, "MediaKeys created");
       } catch (e) {
-        report(prefix, e.name);
+        report(prefix, stage + ": " + e.name);
       }
     }
   }

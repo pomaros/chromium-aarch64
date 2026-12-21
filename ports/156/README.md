@@ -153,6 +153,31 @@ ninja -C out/chrome-arm64 -j 3 obj/cef/libcef.a chrome:chrome
 
 See [Native link and QEMU checks](NATIVE-LINK.md) for the final AROS modules.
 
+## Optional AVC and AAC build
+
+The default configuration keeps FFmpeg disabled. For a separate local build
+with FFmpeg's H.264 and AAC decoders, use the same private SDK with the
+[ARM64 LinuxSO archive](LINUXSO.md) installed. From the workspace root run
+
+```sh
+export AROS_CHROMIUM_PROFILE=media
+python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
+    --sdk "$SDK" --tools "$TOOLS" --media
+python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
+    --sdk "$SDK" --tools "$TOOLS" --media --check
+(cd src && "$GN" gen out/media-arm64 --root-target=//pomaros156:browser \
+    --root-pattern=//pomaros156:browser)
+ninja -C src/out/media-arm64 -j 3 obj/cef/libcef.a chrome
+```
+
+Keep the variable set when building the clients, linking and staging the
+preview. V8 still uses out/v8-arm64. Unset the variable to select the
+default chrome profile. Use fresh output directories for each profile.
+The ARM64 transform code loads a relocatable pointer to the mutable FFT
+tables because DOS can place BSS independently from the instruction pages.
+The profile keeps NEON enabled and does not include a CDM. Review codec
+distribution rights before sharing a build.
+
 ## Runtime checks
 
 Run `python3 "$PORT/build-thread.py"` from the workspace root to build an

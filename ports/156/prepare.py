@@ -90,11 +90,23 @@ def credentials_headers(upstream, sdk, tools, check_only):
             install(sdk / "include" / path.relative_to(dest), path.read_bytes(), check_only)
 
 
+def media_args(args):
+    """Derive a separate decoder profile without changing the default graph."""
+    flag = "media_use_ffmpeg = false"
+    require(args.splitlines().count(flag) == 1, "unexpected FFmpeg setting in chrome.args.gn.in")
+    return args.replace(flag, """media_use_ffmpeg = true
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+media_use_openh264 = false""")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("work", "local", "llvm", "sdk", "tools"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--check", action="store_true", help="verify an existing setup")
+    parser.add_argument("--media", action="store_true",
+                        help="also configure out/media-arm64 with FFmpeg, AVC and AAC")
     a = parser.parse_args()
     work = a.work.resolve()
     src = work / "src"
@@ -130,13 +142,14 @@ def main():
                   "aros-bindgen.patch", "farmhash-arm64.patch", "origin-comparison.patch",
                   "optional-fallbacks.patch", "xr-transform.patch",
                   "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch",
-                  "widevine-arm64.patch", "standalone-profiler.patch",
+                  "widevine-arm64.patch", "cdm-vp9-profile0.patch", "standalone-profiler.patch",
                   "ozone-shortcuts.patch", "pa-window.patch",
                   "blink-tag-factory.patch", "blink-attribute-triggers.patch",
                   "blink-no-event.patch", "blink-canvas-atom.patch",
                   "blink-animation-atoms.patch", "blink-svg-names.patch",
                   "gin-aros-jitless.patch"):
         overlay(src, patch, a.check)
+    overlay(src / "third_party/ffmpeg", "ffmpeg-arm64-tables.patch", a.check)
     overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
@@ -170,6 +183,8 @@ def main():
         for k, v in paths.items():
             args = args.replace("@" + k + "@", v)
         install(src / ("out/" + name + "-arm64/args.gn"), args.encode(), a.check)
+        if name == "chrome" and a.media:
+            install(src / "out/media-arm64/args.gn", media_args(args).encode(), a.check)
     print("ARM64 overlay and GN arguments verified")
 
 

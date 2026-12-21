@@ -23,7 +23,9 @@ HERE = Path(__file__).resolve().parent
 WORK = Path.cwd()
 WEBROOT = WORK / "aros-web"
 SRC = WORK / "src"
-OUT = SRC / "out/chrome-arm64"
+PROFILE = os.environ.get("AROS_CHROMIUM_PROFILE") or "chrome"
+require(PROFILE in ("chrome", "media"), "Expected AROS_CHROMIUM_PROFILE=chrome or media")
+OUT = SRC / f"out/{PROFILE}-arm64"
 TOOLS, LLVM, SDK = (
     Path(os.environ[key]).resolve(strict=True) for key in ("TOOLS", "LLVM", "SDK")
 )

@@ -42,7 +42,8 @@ if (context) {
   context.fillText(label, 0, 30);
   record("text-width-" + Math.round(context.measureText(label).width));
 }
-const mime = 'video/webm; codecs="vp9"';
+const mp4 = new URLSearchParams(location.search).has("mp4");
+const mime = mp4 ? 'video/mp4; codecs="avc1.42C01E, mp4a.40.2"' : 'video/webm; codecs="vp9"';
 if (!window.MediaSource || !MediaSource.isTypeSupported(mime)) {
   record("unsupported");
 } else {
@@ -57,7 +58,7 @@ if (!window.MediaSource || !MediaSource.isTypeSupported(mime)) {
           video.play().catch(e => record("play-error-" + e.message));
         }
       }, {once: true});
-      const response = await fetch("video.webm");
+      const response = await fetch(mp4 ? "video.mp4" : "video.webm");
       if (!response.ok) throw new Error("HTTP " + response.status);
       buffer.appendBuffer(await response.arrayBuffer());
     } catch (e) {

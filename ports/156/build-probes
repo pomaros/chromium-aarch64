@@ -3,13 +3,17 @@
 # Copyright (c) 2026 John Knipper
 # Run in a prepared 156 workspace with translated CEF headers.
 set -eu
+case "${AROS_CHROMIUM_PROFILE:-chrome}" in
+    chrome|media) ;;
+    *) echo "Expected AROS_CHROMIUM_PROFILE=chrome or media" >&2; exit 2 ;;
+esac
 : "${SDK:?}" "${TOOLS:?}" "${LLVM:?}" "${L:?}"
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p probes/cef/include probes/cef/libcef_dll
 python3 src/cef/tools/make_api_versions_header.py probes/cef/include/cef_api_versions.h \
   probes/cef/libcef_dll/cef_api_versions.inc src/cef/cef_api_versions.json src/cef/cef_api_untracked.json
 python3 src/cef/tools/make_version_header.py probes/cef/include/cef_version.h
-python3 src/cef/tools/make_config_header.py probes/cef/include/cef_config.h src/out/chrome-arm64/args.gn false
+python3 src/cef/tools/make_config_header.py probes/cef/include/cef_config.h src/out/${AROS_CHROMIUM_PROFILE:-chrome}-arm64/args.gn false
 compile() {
   "$LLVM/bin/clang++" --target=aarch64-unknown-aros --sysroot="$SDK" -B"$TOOLS" \
     -nix -std=c++23 -march=armv8-a+crc+simd -mcmodel=large -fno-pic -fno-pie \

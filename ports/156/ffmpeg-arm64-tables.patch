@@ -1,0 +1,18 @@
+diff --git a/libavutil/aarch64/tx_float_neon.S b/libavutil/aarch64/tx_float_neon.S
+index 12c4e88..01f2a31 100644
+--- a/libavutil/aarch64/tx_float_neon.S
++++ b/libavutil/aarch64/tx_float_neon.S
+@@ -440,7 +440,13 @@ FFT16_FN ns_float, 1
+ 
+ .macro SETUP_SR_RECOMB len, re, im, dec
+         ldr             w5, =(\len - 4*7)
++#if defined(__AROS__)
++        // DOS loads BSS separately from code. Use an ABS64 literal for
++        // the writable FFT tables, as in the non-PIC movrel expansion.
++        ldr             \re, =X(ff_tx_tab_\len\()_float)
++#else
+         movrel          \re, X(ff_tx_tab_\len\()_float)
++#endif
+         add             \im, \re, x5
+         mov             \dec, #-32
+ 
