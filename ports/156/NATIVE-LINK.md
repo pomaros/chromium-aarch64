@@ -100,6 +100,27 @@ temporary profile in RAM:ChromiumPreview. The ARM64 build uses V8's interpreter
 by default. Close the windows and run `BROWSE:CEFHostProbe stop` before
 replacing the engine. Check the serial log for complete shutdown.
 
+### Customized built-in element regression test
+
+On AROS ARM64 the generated static HTML type table held addresses of
+exported reference slots. Blink treated them as qualified names when
+registering a customized built-in element. This caused an invalid read
+at `0x4040008` on the first registration in the test VM.
+`blink-element-types.patch` resolves the names while building the map.
+
+In a temporary VM with loopback running, copy `ServeTags` from the support
+build into `BROWSE:` and run the test with no other probe on port 19858.
+
+```text
+Run >NIL: <NIL: BROWSE:ServeTags
+Execute BROWSE:StartChromium http://127.0.0.1:19858/
+```
+
+Check for `TAGTEST PASS` on the serial console or `PASS` on screen.
+The page registers and instantiates customized button, video and div
+elements and checks that extending an unknown tag raises
+`NotSupportedError`. No media or account is required.
+
 ### French keyboard regression test
 
 The AROS Ozone backend uses the active keymap for printable characters.

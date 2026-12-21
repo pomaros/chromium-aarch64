@@ -1,0 +1,25 @@
+--- a/third_party/blink/renderer/build/scripts/templates/element_type_helpers.cc.tmpl
++++ b/third_party/blink/renderer/build/scripts/templates/element_type_helpers.cc.tmpl
+@@ -21,6 +21,14 @@
+ HTMLTypeMap CreateHTMLTypeMap() {
+   HTMLTypeMap html_type_map;
+   html_type_map.ReserveCapacityForSize({{tags|count}});
++#if defined(__AROS__) && defined(__aarch64__)
++  // The AROS ARM64 toolchain stores the addresses of exported reference
++  // slots in kTags. Resolve the names when the map is first built.
++  {% for tag in tags|sort(attribute='name') %}
++  html_type_map.insert(html_names::{{tag|symbol}}Tag.LocalName(),
++                       ElementType::k{{tag.js_interface}});
++  {% endfor %}
++#else
+   static const struct {
+     const QualifiedName* name;
+     ElementType type;
+@@ -31,6 +39,7 @@
+   };
+   for (const auto& tag : kTags)
+     html_type_map.insert(tag.name->LocalName(), tag.type);
++#endif
+   return html_type_map;
+ }
+ 

@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 John Knipper -->
+<html lang="en">
+<meta charset="utf-8">
+<title>AROS customized built-in elements</title>
+<h1>Testing custom elements</h1>
+<script>
+const heading = document.querySelector("h1");
+try {
+  console.log("TAGTEST begin");
+  for (const [tag, base] of [["button", HTMLButtonElement],
+                             ["video", HTMLVideoElement],
+                             ["div", HTMLDivElement]]) {
+    const name = "test-" + tag;
+    class Custom extends base {}
+    customElements.define(name, Custom, {extends: tag});
+    const node = document.createElement(tag, {is: name});
+    if (!(node instanceof Custom) || node.localName !== tag)
+      throw Error("wrong element for " + tag);
+  }
+  let rejected = false;
+  try {
+    customElements.define("test-unknown", class extends HTMLElement {},
+                          {extends: "nosuchtag"});
+  } catch (e) {
+    rejected = e.name === "NotSupportedError";
+  }
+  if (!rejected) throw Error("unknown built-in accepted");
+  heading.textContent = "PASS: button, video, div and unknown tag";
+  console.log("TAGTEST PASS");
+} catch (e) {
+  heading.textContent = "FAIL: " + e;
+  console.log("TAGTEST FAIL " + e);
+}
+</script>
+</html>
