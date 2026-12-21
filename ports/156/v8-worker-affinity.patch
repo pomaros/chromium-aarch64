@@ -1,0 +1,30 @@
+--- a/src/base/platform/aros-native-task.cc
++++ b/src/base/platform/aros-native-task.cc
+@@ -90,4 +90,9 @@
+   control->entry = entry;
+   control->argument = argument;
++#if defined(__aarch64__)
++  // Inheriting the launcher's mask can confine every worker to the UI CPU.
++  // Let Exec place and migrate workers across the available CPUs.
++  APTR mask = reinterpret_cast<APTR>(TASKAFFINITY_ANY);
++#else
+   APTR mask = KrnAllocCPUMask();
+   if (!mask) { FreeVec(control); return nullptr; }
+@@ -97,4 +102,5 @@
+   // Leave CPU 0 for the application/UI on SMP, but work on UP too.
+   KrnGetCPUMask(cpus > 1 ? 1 + slot % (cpus - 1) : 0, mask);
++#endif
+   ObtainSemaphore(&control->gate);
+   TASK_TRACE("create");
+@@ -111,5 +117,10 @@
+   }
+   ReleaseSemaphore(&control->gate);
+-  if (!process) { KrnFreeCPUMask(mask); FreeVec(control); return nullptr; }
++  if (!process) {
++    if (reinterpret_cast<IPTR>(mask) != TASKAFFINITY_ANY)
++      KrnFreeCPUMask(mask);
++    FreeVec(control);
++    return nullptr;
++  }
+   return control;
+ }

@@ -1,0 +1,30 @@
+--- a/base/threading/aros_native_task.cc
++++ b/base/threading/aros_native_task.cc
+@@ -98,4 +98,9 @@
+   control->entry = entry;
+   control->argument = argument;
++#if defined(__aarch64__)
++  // Inheriting the launcher's mask can confine every worker to the UI CPU.
++  // Let Exec place and migrate workers across the available CPUs.
++  APTR mask = reinterpret_cast<APTR>(TASKAFFINITY_ANY);
++#else
+   APTR mask = KrnAllocCPUMask();
+   if (!mask) { FreeVec(control); return nullptr; }
+@@ -105,4 +110,5 @@
+   // Leave CPU 0 for the application/UI on SMP, but work on UP too.
+   KrnGetCPUMask(cpus > 1 ? 1 + slot % (cpus - 1) : 0, mask);
++#endif
+   // DOS copies NP_Name into a buffer the process owns for its lifetime. Ask
+   // for the full width so the thread can publish its own name in place later.
+@@ -131,5 +137,10 @@
+   }
+   ReleaseSemaphore(&control->gate);
+-  if (!process) { KrnFreeCPUMask(mask); FreeVec(control); return nullptr; }
++  if (!process) {
++    if (reinterpret_cast<IPTR>(mask) != TASKAFFINITY_ANY)
++      KrnFreeCPUMask(mask);
++    FreeVec(control);
++    return nullptr;
++  }
+   return control;
+ }

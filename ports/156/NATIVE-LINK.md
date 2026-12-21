@@ -72,6 +72,32 @@ Require the painted-and-closed marker and inspect the frame before claiming
 a rendering pass. GPU acceleration, hardware boot, network access and
 [Widevine playback](WIDEVINE.md) each need independent tests.
 
+### Worker affinity on AArch64
+
+Chromium 156 starts AROS workers through `ArosPlatformTaskStart` and V8
+uses `ArosNativeTaskStart`. Both pass `NP_Affinity` to `CreateNewProcTags`.
+Use `TASKAFFINITY_ANY` explicitly so a launcher confined to one CPU can
+start workers eligible for all CPUs. Exec chooses placement. The main
+thread keeps its original mask. Rebuild both `cef-blink.library` and
+`v8.library` when changing the task launchers.
+
+Run `build-probes` in the prepared workspace. Copy `probes/worker-affinity`
+to a disposable guest as `VMWORK0:WorkerAffinity`. After SMP startup,
+run the following from a Shell with single-CPU affinity on a system with
+2 to 32 CPUs online.
+
+```text
+Stack 1048576
+VMWORK0:WorkerAffinity
+```
+
+Require `WorkerAffinity PASS`, a stable parent mask and both worker masks
+equal to the online mask. An early startup script may see only one CPU.
+Also run `C:TaskAffinity LIST` while the browser is rendering a test page.
+Check the renderer, compositor, GPU, IO and network tasks for the full
+mask (03 with two CPUs, ff with eight). The CPU column is a snapshot.
+Measure actual execution and latency under load separately.
+
 ## Interactive preview
 
 Run the following command at the workspace root after the links above.

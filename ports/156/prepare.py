@@ -144,7 +144,7 @@ def main():
                   "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch",
                   "widevine-arm64.patch", "cdm-vp9-profile0.patch", "standalone-profiler.patch",
                   "ozone-shortcuts.patch", "ozone-keymap.patch",
-                  "pa-window.patch",
+                  "pa-window.patch", "chromium-worker-affinity.patch",
                   "blink-tag-factory.patch", "blink-element-types.patch",
                   "blink-attribute-triggers.patch",
                   "blink-no-event.patch", "blink-canvas-atom.patch",
@@ -155,6 +155,7 @@ def main():
     overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
+    overlay(src / "v8", "v8-worker-affinity.patch", a.check)
     overlay(dawn, "dawn-generator-paths.patch", a.check)
     overlay(dawn, "dawn-go-path.patch", a.check)
     devtools = src / "third_party/devtools-frontend/src"
