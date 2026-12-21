@@ -129,7 +129,10 @@ def main():
                   "base-libcxx.patch", "skia-user-config.patch", "skia-optional-point.patch",
                   "aros-bindgen.patch", "farmhash-arm64.patch", "origin-comparison.patch",
                   "optional-fallbacks.patch", "xr-transform.patch",
-                  "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch"):
+                  "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch",
+                  "widevine-arm64.patch", "standalone-profiler.patch",
+                  "ozone-shortcuts.patch", "pa-window.patch",
+                  "blink-tag-factory.patch", "blink-attribute-triggers.patch"):
         overlay(src, patch, a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
@@ -148,6 +151,7 @@ def main():
     overlay(work / "aros-web", web_patch, a.check)
     overlay(src / "cef", "cef-api.patch", a.check)
     overlay(src / "cef", "cef-standalone.patch", a.check)
+    overlay(src / "cef", "cef-standalone-prefs.patch", a.check)
     rust = work / "rust-arm64"
     if not rust.exists() and not a.check:
         shutil.copytree(upstream / "rust", rust)

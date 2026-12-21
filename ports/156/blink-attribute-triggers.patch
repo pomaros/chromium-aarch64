@@ -1,0 +1,18 @@
+--- a/third_party/blink/renderer/core/html/html_element.cc
++++ b/third_party/blink/renderer/core/html/html_element.cc
+@@ -173,6 +173,15 @@
+ using mojom::blink::FormControlType;
+ 
+ struct AttributeTriggers {
++#if defined(__AROS__) && defined(__aarch64__)
++  // Resolve the exported Blink references at first use, just as in the
++  // element factories. Keep this table alive for all subsequent lookups.
++  AttributeTriggers(const QualifiedName& name, WebFeature feature,
++                    const AtomicString& event_name,
++                    AttributeChangedFunction callback)
++      : attribute(name), web_feature(feature), event(event_name),
++        function(callback) {}
++#endif
+   const QualifiedName& attribute;
+   WebFeature web_feature;
+   const AtomicString& event;

@@ -1,0 +1,18 @@
+--- a/libcef/browser/prefs/pref_registrar.cc
++++ b/libcef/browser/prefs/pref_registrar.cc
+@@ -131,7 +131,14 @@
+ 
+ void RegisterCustomPrefs(cef_preferences_type_t type,
+                          PrefRegistrySimple* registry) {
+-  if (auto app = CefAppManager::Get()->GetApplication()) {
++  auto* manager = CefAppManager::Get();
++#if BUILDFLAG(IS_AROS)
++  // Standalone Chrome has no embedding application registered for this task.
++  if (!manager) {
++    return;
++  }
++#endif
++  if (auto app = manager->GetApplication()) {
+     if (auto handler = app->GetBrowserProcessHandler()) {
+       CefPreferenceRegistrarImpl registrar(registry);
+       handler->OnRegisterCustomPreferences(type, &registrar);

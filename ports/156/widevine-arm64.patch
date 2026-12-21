@@ -1,0 +1,56 @@
+--- a/chrome/common/media/cdm_registration.cc
++++ b/chrome/common/media/cdm_registration.cc
+@@ -65,7 +65,7 @@
+ #if BUILDFLAG(ENABLE_WIDEVINE)
+ #if (BUILDFLAG(BUNDLE_WIDEVINE_CDM) || \
+      BUILDFLAG(ENABLE_WIDEVINE_CDM_COMPONENT) || \
+-     (BUILDFLAG(IS_AROS) && defined(ARCH_CPU_X86_64))) && \
++     (BUILDFLAG(IS_AROS) && (defined(ARCH_CPU_X86_64) || defined(ARCH_CPU_ARM64)))) && \
+     (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AROS))
+ // Create a CdmInfo for a Widevine CDM, using |version|, |cdm_library_path|, and
+ // |capability|.
+@@ -90,15 +90,18 @@
+   // Library should be inside a platform specific directory.
+ #if BUILDFLAG(IS_AROS)
+   // The CDM is a loadable module (lib*.so), not an exec library. It is the
+-  // Linux x64 CDM, so also accept the layout Google ships it in: a user can
+-  // then copy WidevineCdm/ from any Linux Chrome install unchanged.
++  // Linux CDM for this CPU. Also accept the matching Linux directory.
+   auto cdm_library_path =
+       media::GetPlatformSpecificDirectory(cdm_base_path)
+           .Append(base::GetLoadableModuleName(kWidevineCdmLibraryName));
+   if (!base::PathExists(cdm_library_path)) {
+     cdm_library_path =
+         cdm_base_path.Append(FILE_PATH_LITERAL("_platform_specific"))
++#if defined(ARCH_CPU_ARM64)
++            .Append(FILE_PATH_LITERAL("linux_arm64"))
++#else
+             .Append(FILE_PATH_LITERAL("linux_x64"))
++#endif
+             .Append(base::GetLoadableModuleName(kWidevineCdmLibraryName));
+   }
+ #else
+@@ -133,7 +136,7 @@
+         // BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AROS))
+ 
+ #if (BUILDFLAG(BUNDLE_WIDEVINE_CDM) || \
+-     (BUILDFLAG(IS_AROS) && defined(ARCH_CPU_X86_64))) && \
++     (BUILDFLAG(IS_AROS) && (defined(ARCH_CPU_X86_64) || defined(ARCH_CPU_ARM64)))) && \
+     (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AROS))
+ // On Linux/ChromeOS we have to preload the CDM since it uses the zygote
+ // sandbox. On Windows and Mac, CDM registration is handled by Component
+@@ -232,11 +235,11 @@
+   // We should still use the version selected by Component Update (except for
+   // case #3 above).
+   std::unique_ptr<content::CdmInfo> bundled_widevine = nullptr;
+-// Native AROS accepts a user-installed CDM beside the host executable.
++  // Native AROS accepts a user-installed CDM under the assets directory.
+   // Discovery does not require distributing the proprietary module or enabling
+-  // a component updater. The LinuxSO loader currently supports x64 only.
++  // a component updater.
+ #if BUILDFLAG(BUNDLE_WIDEVINE_CDM) || \
+-    (BUILDFLAG(IS_AROS) && defined(ARCH_CPU_X86_64))
++    (BUILDFLAG(IS_AROS) && (defined(ARCH_CPU_X86_64) || defined(ARCH_CPU_ARM64)))
+   bundled_widevine = GetBundledWidevine();
+ #endif
+ 

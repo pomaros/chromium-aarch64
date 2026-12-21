@@ -151,6 +151,8 @@ ninja -C out/v8-arm64 -j 6 v8_monolith
 ninja -C out/chrome-arm64 -j 3 obj/cef/libcef.a chrome:chrome
 ```
 
+See [Native link and QEMU checks](NATIVE-LINK.md) for the final AROS modules.
+
 ## Runtime checks
 
 Run `python3 "$PORT/build-thread.py"` from the workspace root to build an
@@ -163,8 +165,8 @@ The browser needs a matching resident v8.library in addition to libv8.a.
 Check the actual libc++ symbol imports against the resident exports and
 qualify the executable memory hooks before enabling JIT on hardware.
 Start JavaScript testing with the runtime flag --jitless. The ARM64 build
-links LinuxSO. CDM registration still has x64 guards. No proprietary CDM
-is included.
+links LinuxSO. See [Widevine for ARM64](WIDEVINE.md) for CDM discovery
+and the user-supplied files. No proprietary CDM is included.
 
 The [ARM64 import test](IMPORTS.md) covers the first resolution and cached
 dispatch for cppgc callers. Run `python3 "$PORT/build-js.py" --compile-only`

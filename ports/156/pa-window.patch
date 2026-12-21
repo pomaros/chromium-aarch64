@@ -1,0 +1,37 @@
+--- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_aros.h
++++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_aros.h
+@@ -24,6 +24,7 @@
+ #include <proto/exec.h>
+ #include <proto/kernel.h>
+ 
++#include "partition_alloc/address_pool_manager_bitmap.h"
+ #include "partition_alloc/page_allocator.h"
+ #include "partition_alloc/page_allocator_constants.h"
+ #include "partition_alloc/partition_alloc_check.h"
+@@ -521,7 +522,7 @@
+     uintptr_t hint,
+     size_t length,
+     PageAccessibilityConfiguration accessibility,
+-    PageTag,
++    PageTag tag,
+     int file_descriptor_for_shared_alloc) {
+   if (file_descriptor_for_shared_alloc != -1) {
+     s_allocPageErrorCode = ENOTSUP;
+@@ -555,6 +556,17 @@
+                      ? nullptr
+                      : KrnAllocPages(reinterpret_cast<void*>(hint), length,
+                                      flags);
++#if !PA_BUILDFLAG(HAS_64_BIT_POINTERS)
++  // KrnAllocPages can return a virtual code-window address above the
++  // physical RAM bitmap. Let the tracked Exec fallback supply pool pages.
++  // Leave V8 and other users of the high window alone.
++  constexpr auto limit = AddressPoolManagerBitmap::kAddressSpaceSize;
++  if (result && tag == PageTag::kPartitionAlloc &&
++      (length > limit || reinterpret_cast<uintptr_t>(result) > limit - length)) {
++    KrnFreePages(result, length);
++    result = nullptr;
++  }
++#endif
+   bool exec_owned = false;
+   void* allocation_base = result;
+   size_t allocation_length = length;

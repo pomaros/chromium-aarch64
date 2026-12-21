@@ -1,0 +1,26 @@
+--- a/third_party/blink/renderer/build/scripts/templates/element_factory.cc.tmpl
++++ b/third_party/blink/renderer/build/scripts/templates/element_factory.cc.tmpl
+@@ -54,6 +54,15 @@
+ static void Create{{namespace}}FunctionMap() {
+   DCHECK(!g_{{namespace|lower}}_constructors);
+   g_{{namespace|lower}}_constructors = new {{namespace}}FunctionMap;
++#if defined(__AROS__) && defined(__aarch64__)
++  // With the ARM64 AROS toolchain the static table holds the address
++  // of each exported reference. Resolve tags when building the map.
++  {% for tag in tags|sort(attribute='name') if not tag.noConstructor %}
++  g_{{namespace|lower}}_constructors->Set(
++      {{cpp_namespace}}::{{tag|symbol}}Tag.LocalName(),
++      {{namespace}}{{tag.name.to_upper_camel_case()}}Constructor);
++  {% endfor %}
++#else
+   // Empty array initializer lists are illegal [dcl.init.aggr] and will not
+   // compile in MSVC. If tags list is empty, add check to skip this.
+   static const Create{{namespace}}FunctionMapData data[] = {
+@@ -63,6 +72,7 @@
+   };
+   for (size_t i = 0; i < std::size(data); i++)
+     g_{{namespace|lower}}_constructors->Set(data[i].tag.LocalName(), data[i].func);
++#endif
+ }
+ 
+ {{namespace}}Element* {{namespace}}ElementFactory::Create(
