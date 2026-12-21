@@ -103,10 +103,16 @@ retains these modules while the callback runs outside the registry lock.
 Checked format calls reject count conversions. Checked jumps expect a
 saved AROS AArch64 context on the current task stack.
 
+Run `Probe VMWORK0:relr.so` to check a Linux library linked with
+`--pack-dyn-relocs=relr`. The loader applies explicit offsets and successive
+63-word bitmaps before RELA. It checks mapped ranges and writable segments.
+The probe verifies 160 pointers during initialization and reports successful
+finalization on unload.
+
 Repeat the GNU hash, SysV hash, concurrent load, first-use TLS and both
-rejection cases above. Check each result in the transcript. Require six
+rejection cases above. Check each result in the transcript. Require seven
 probe passes, two concurrency passes and two expected rejections with no
-failures. All ten commands passed.
+failures. All eleven commands passed.
 Two clean builds with the optional glibc tests produced identical
 liblinuxso.a archives with SHA-256
-`7cc9d166bec99e7e22815a802aec386e7678420754d0a5735af1817783f53d4e`.
+`2c88acfa265ff4a0f86b204057b467a8fc6efc80826915ed3720e5f841d6f207`.

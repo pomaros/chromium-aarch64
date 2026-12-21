@@ -1,0 +1,99 @@
+--- a/compiler/linuxso/lso_elf.c
++++ b/compiler/linuxso/lso_elf.c
+@@ -378,6 +378,62 @@
+            address - first <= so->mapsize - size;
+ }
+ 
++/* ELF64 RELR alternates explicit offsets with bitmaps covering the next
++ * 63 words. The implicit addend is already present in the image. */
++static int relr_word(struct LinuxSO *so, uintptr_t offset,
++                     const lso_Phdr *ph, unsigned count)
++{
++    if (offset > UINTPTR_MAX - so->base)
++        return -1;
++    uintptr_t address = so->base + offset;
++    if (!mapped_range(so, address, sizeof(uintptr_t)))
++        return -1;
++    for (unsigned i = 0; i < count; ++i)
++    {
++        if (ph[i].p_type != LSO_PT_LOAD || !(ph[i].p_flags & LSO_PF_W) ||
++            ph[i].p_memsz < sizeof(uintptr_t) || offset < ph[i].p_vaddr ||
++            offset - ph[i].p_vaddr > ph[i].p_memsz - sizeof(uintptr_t))
++            continue;
++        uintptr_t addend;
++        memcpy(&addend, (void *)address, sizeof(addend));
++        addend += so->base;
++        memcpy((void *)address, &addend, sizeof(addend));
++        return 0;
++    }
++    return -1;
++}
++
++static int apply_relr(struct LinuxSO *so, const uintptr_t *table, size_t bytes,
++                      const lso_Phdr *ph, unsigned count)
++{
++    uintptr_t next = 0;
++    if (!table || ((uintptr_t)table % sizeof(*table)) || bytes % sizeof(*table) ||
++        !mapped_range(so, (uintptr_t)table, bytes))
++        return -1;
++    for (size_t i = 0; i < bytes / sizeof(*table); ++i)
++    {
++        uintptr_t entry = table[i];
++        if (!(entry & 1))
++        {
++            if (entry > UINTPTR_MAX - sizeof(*table) ||
++                relr_word(so, entry, ph, count))
++                return -1;
++            next = entry + sizeof(*table);
++        }
++        else
++        {
++            if (!next || next > UINTPTR_MAX - 63 * sizeof(*table))
++                return -1;
++            for (unsigned bit = 0; bit < 63; ++bit)
++                if ((entry & ((uintptr_t)2 << bit)) &&
++                    relr_word(so, next + bit * sizeof(*table), ph, count))
++                    return -1;
++            next += 63 * sizeof(*table);
++        }
++    }
++    return 0;
++}
++
+ static int apply_relocs(struct LinuxSO *so, const lso_Rela *rela, size_t n,
+                         char *missing, size_t missinglen)
+ {
+@@ -580,6 +636,8 @@
+     uintptr_t lo = ~(uintptr_t)0, hi = 0;
+     const lso_Dyn *dyn = NULL;
+     const lso_Rela *rela = NULL, *jmprel = NULL;
++    const uintptr_t *relr = NULL;
++    size_t relrsz = 0, relrent = 0;
+     size_t relasz = 0, pltrelsz = 0, dynleft = 0, strsz = 0;
+     size_t relaent = sizeof(lso_Rela), syment = sizeof(lso_Sym), pltrel = LSO_DT_RELA;
+     char missing[1024];
+@@ -789,6 +847,12 @@
+     {
+         switch (dyn->d_tag)
+         {
++        case 35: relrsz = dyn->d_val; break; /* DT_RELRSZ */
++        case 36: /* DT_RELR */
++            if (dyn->d_val > UINTPTR_MAX - so->base) goto bad_tables;
++            relr = (const uintptr_t *)(so->base + dyn->d_val);
++            break;
++        case 37: relrent = dyn->d_val; break; /* DT_RELRENT */
+         case LSO_DT_RELAENT: relaent = dyn->d_val; break;
+         case 11: syment = dyn->d_val; break; /* DT_SYMENT */
+         case 20: pltrel = dyn->d_val; break; /* DT_PLTREL */
+@@ -872,6 +936,11 @@
+          !mapped_range(so, (uintptr_t)so->fini_array, so->fini_array_n * sizeof(void *)))))
+         goto bad_tables;
+ 
++    /* Apply packed relative relocations before processing RELA. */
++    if ((relr || relrsz || relrent) &&
++        (relrent != sizeof(*relr) || apply_relr(so, relr, relrsz, ph, eh.e_phnum)))
++        goto bad_tables;
++
+     /* relocate */
+     missing[0] = 0;
+     if (apply_relocs(so, rela, relasz / sizeof(lso_Rela), missing, sizeof(missing)) +

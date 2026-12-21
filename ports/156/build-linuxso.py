@@ -42,7 +42,7 @@ def prepare(queue, work):
     for path in expected:
         verify(path, hashes[path.relative_to(work).as_posix()])
     print(f"Verified {len(expected)} upstream LinuxSO files", flush=True)
-    for patch in ("probe", "clang", "llvm", "wx", "dos", "glibc-data", "glibc-calls"):
+    for patch in ("probe", "clang", "llvm", "wx", "dos", "glibc-data", "glibc-calls", "relr"):
         run("git", "apply", HERE / f"linuxso-{patch}.patch", cwd=work)
     return src
 
@@ -94,6 +94,8 @@ def main():
         run(*linux, "--target=aarch64-linux-gnu", "-shared", "-fPIC",
             "-fstack-protector-all", "-fno-builtin", "-Wl,--hash-style=gnu",
             HERE / f"probes/linuxso-{name}.c", "-o", out / f"{name}.so")
+    run(*so, "-Wl,--hash-style=gnu,--pack-dyn-relocs=relr",
+        HERE / "probes/linuxso-relr.c", "-o", out / "relr.so")
     make_wx_fixture(out)
     if a.glibc:
         for style in ("gnu", "sysv"):
