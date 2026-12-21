@@ -100,6 +100,27 @@ temporary profile in RAM:ChromiumPreview. The ARM64 build uses V8's interpreter
 by default. Close the windows and run `BROWSE:CEFHostProbe stop` before
 replacing the engine. Check the serial log for complete shutdown.
 
+### French keyboard regression test
+
+The AROS Ozone backend uses the active keymap for printable characters.
+It keeps the physical DOM code and copies the key history before replying
+to Intuition so that a dead key can compose with the next letter.
+
+In a temporary VM with loopback running, copy `ServeKeys` from the support
+build into `BROWSE:`. Select French PC105 in the guest and open the local
+test page. The server answers one request on port 19858.
+
+```text
+LoadKeymap pc105_f
+Run >NIL: <NIL: BROWSE:ServeKeys
+Execute BROWSE:StartChromium http://127.0.0.1:19858/
+```
+
+Focus the input and type `azerty@m.fréèçàê`. Use right Alt with the
+0 position for @, Shift with the semicolon key for the period and the
+circumflex dead key followed by e for ê. Check for `PASS` on screen.
+The page compares the literal string locally. Use only this test string.
+
 ### Video regression test
 
 Serve only the test files on the host. This generates a silent four-second

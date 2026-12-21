@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 John Knipper -->
+<html lang="fr">
+<meta charset="UTF-8">
+<title>AZERTY</title>
+<style>input,body{font:30px sans-serif}input{width:90%}</style>
+<p>Test AZERTY</p>
+<input autofocus autocomplete="off" spellcheck="false">
+<p id="verdict"></p>
+<script>
+const input = document.querySelector("input");
+const expected = "azerty@m.fr\u00e9\u00e8\u00e7\u00e0\u00ea";
+input.oninput = () => {
+  if (input.value === expected) {
+    document.getElementById("verdict").textContent = "PASS";
+    console.log("AZERTY PASS");
+  }
+};
+</script>
+</html>
