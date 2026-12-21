@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 John Knipper -->
+<meta charset="utf-8">
+<title>AROS MediaCapabilities timings</title>
+<pre></pre>
+<script>
+const v='video/mp4; codecs="avc1.640028"', a='audio/mp4; codecs="mp4a.40.2"';
+const media = {type:"media-source",
+ audio: {contentType:a,channels:"2",bitrate:128000,samplerate:48000},
+ video: {contentType:v,width:1920,height:1080,bitrate:6000000,framerate:24}};
+const keys={keySystem:"com.widevine.alpha",initDataType:"cenc",audio:{},video:{}};
+const tests = [
+ ["clear",media],
+ ["encrypted",{...media,keySystemConfiguration:keys}],
+ ["audio", {type:"media-source",audio:media.audio}],
+ ["video", {type:"media-source",video:media.video}],
+ ["webm",{type:"media-source",video:{...media.video,contentType:'video/webm; codecs="vp9"'}}]
+];
+function log(s) {
+  console.log("TIMING " + s);
+  document.querySelector("pre").textContent+=s+"\n";
+}
+async function run(label,cfg) {
+  const start=performance.now();
+  function elapsed(){return Math.round(performance.now()-start)+"ms";}
+  try {
+    const r=await navigator.mediaCapabilities.decodingInfo(cfg);
+    log(label+" "+elapsed()+" supported="+r.supported+" smooth="+r.smooth+" efficient="+r.powerEfficient);
+  } catch(e) {log(label+" "+elapsed()+" "+e.name);}
+}
+(async function() {
+ log("begin");
+ for(const phase of ["cold","repeat"]) {
+   await Promise.all(tests.map(([label,cfg])=>run(phase+" "+label,cfg)));
+ }
+ log("done");
+})();
+</script>

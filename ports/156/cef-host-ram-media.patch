@@ -1,0 +1,24 @@
+--- a/tools/CEFHost/CEFHost.c
++++ b/tools/CEFHost/CEFHost.c
+@@ -4,6 +4,7 @@
+  */
+ #include <stdint.h>
+ #include <string.h>
++#include <strings.h>
+ #include <stdio.h>
+ #include "profile_identity.h"
+ #include <exec/memory.h>
+@@ -297,6 +298,13 @@
+         /* Retain INFO/error diagnostics on AROS DEBUG: for native test runs. */
+         args[main_args.argc++] = "--enable-logging=system";
+     }
++#if defined(__aarch64__)
++    /* A RAM profile cannot retain video history across boots. Avoid opening
++     * VideoDecodeStats LevelDB on the first MediaCapabilities query. */
++    if (!strncasecmp(profile_root, "RAM:", 4))
++        args[main_args.argc++] =
++            "--enable-features=MediaCapabilitiesWithParameters:db_in_memory/true";
++#endif
+     if (!to_utf16(root, sizeof(root) / sizeof(*root), profile_root) ||
+         !prepare_profile_root(profile_root) ||
+         !to_utf16(root, sizeof(root) / sizeof(*root), root_ascii)) {

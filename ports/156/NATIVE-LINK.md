@@ -121,6 +121,31 @@ The page registers and instantiates customized button, video and div
 elements and checks that extending an unknown tag raises
 `NotSupportedError`. No media or account is required.
 
+### First video capability query
+
+On AArch64, CEFHost selects Chromium's in-memory video decode statistics
+database for profiles under `RAM:` with
+`--enable-features=MediaCapabilitiesWithParameters:db_in_memory/true`.
+This avoids opening a LevelDB database on the first video capability query
+in a temporary profile. Disk profiles keep Chromium's default behavior.
+
+Copy `ServeTiming` from the support build to `BROWSE:` in a fresh VM with
+loopback running. Start with an unused port 19858 and a fresh browser process
+configured with a `RAM:` profile.
+
+```text
+Run >NIL: <NIL: BROWSE:ServeTiming
+Execute BROWSE:StartChromium http://127.0.0.1:19858/
+```
+
+Compare the `TIMING cold` and `TIMING repeat` lines on the serial console
+or read the page. Each round queries several configurations in parallel.
+On a media build, check that the supported H.264 configurations return
+promptly on the first round. Before the change the first round took about
+ten seconds in QEMU. Check support separately for each configuration.
+`TIMING done` indicates that all calls settled. The Widevine query only
+requests key system access. This probe plays no video and requests no license.
+
 ### French keyboard regression test
 
 The AROS Ozone backend uses the active keymap for printable characters.

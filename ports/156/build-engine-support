@@ -82,6 +82,7 @@ Path("media-page.h").write_text("static const char reply[] = " +
 PY
     build_unit -I. "$port/probes/ServeMedia.c" -o "$2"
 }
+build_probe_server decoding-info ServeTiming
 build_probe_server custom-elements ServeTags
 build_probe_server azerty ServeKeys
 build_probe_server widevine ServeWidevine
@@ -97,4 +98,4 @@ for client in "${clients[@]}"; do
         -I"$work/src" "$work/aros-web/tools/$dir/$client.c" libcef.a -lv8 -lvulkan \
         -lcybergraphics -lgraphics -lintuition -ldebug -o "$client"
 done
-shasum -a 256 "${clients[@]}" cef.library vulkan.library ServeMedia ServeCenc ServeWidevine ServeTags ServeKeys CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256
+shasum -a 256 "${clients[@]}" cef.library vulkan.library ServeMedia ServeCenc ServeWidevine ServeTiming ServeTags ServeKeys CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256
