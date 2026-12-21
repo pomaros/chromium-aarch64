@@ -19,7 +19,7 @@ mkdir "$dest"
 mkdir -p "$dest/CEF/locales"
 cp "$2" "$dest/cef-blink.library"
 cp "$3" "$dest/v8.library"
-cp "$support"/{CEFHost,CEFSubprocess,CEFHostProbe,Chromium,CefBrowser,ServeMedia,ServeCenc,cef.library,vulkan.library} "$dest/"
+cp "$support"/{CEFHost,CEFSubprocess,CEFHostProbe,Chromium,CefBrowser,ServeMedia,ServeCenc,ServeWidevine,cef.library,vulkan.library} "$dest/"
 cp "$assets"/{chrome_100_percent.pak,chrome_200_percent.pak,icudtl.dat,resources.pak} "$dest/CEF/"
 cp "$assets/locales/en-US.pak" "$dest/CEF/locales/"
 cat >"$dest/RunHost" <<'DOS'
@@ -47,5 +47,5 @@ Else
     BROWSE:Chromium "{URL}"
 EndIf
 DOS
-(cd "$dest" && shasum -a 256 ./*.library ./CEFHost* ./CEFSubprocess ./Chromium ./CefBrowser ./ServeMedia ./ServeCenc \
+(cd "$dest" && shasum -a 256 ./*.library ./CEFHost* ./CEFSubprocess ./Chromium ./CefBrowser ./ServeMedia ./ServeCenc ./ServeWidevine \
     ./RunHost ./StartChromium CEF/*.pak CEF/icudtl.dat CEF/locales/en-US.pak >preview.sha256)

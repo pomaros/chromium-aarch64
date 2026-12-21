@@ -1,0 +1,132 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 John Knipper -->
+<html lang="en">
+<meta charset="utf-8">
+<title>AROS protected playback check</title>
+<style>
+body { background:#122337; color:white; font:18px sans-serif; }
+video { width:480px; height:360px; float:left; margin-right:12px; }
+</style>
+<body>
+<h2>Angel One / Widevine &nbsp; <span id="result">Running</span></h2>
+<video muted playsinline></video>
+<div></div>
+<script>
+const video = document.querySelector("video");
+const sessions = [];
+let accepted = false, presented = false, finished = false;
+function usable() {
+  return sessions.length > 0 && sessions.every(session => {
+    const statuses = Array.from(session.keyStatuses.values());
+    return statuses.length > 0 && statuses.every(status => status === "usable");
+  });
+}
+function finish(result) {
+  if (finished) return;
+  finished = true;
+  clearTimeout(timer);
+  document.getElementById("result").textContent = result;
+  log(result);
+}
+const timer = setTimeout(() => finish("FAIL timeout"), 120000);
+function log(text) {
+  console.log("STREAM " + text);
+  document.querySelector("div").appendChild(document.createElement("p")).textContent = text;
+}
+function fail(stage, error) {
+  finish("FAIL " + stage + " " + error.name);
+}
+async function license(session, event) {
+  log("CDM " + event.messageType);
+  const response = await fetch("https://proxy.uat.widevine.com/proxy", {
+    method: "POST", body: event.message, credentials: "omit", redirect: "error",
+    headers: {"Content-Type": "application/octet-stream"}
+  });
+  log("license HTTP " + response.status);
+  if (!response.ok) throw Error("license denied");
+  await session.update(await response.arrayBuffer());
+  accepted = true;
+  log("update accepted");
+}
+const seen = new Set();
+async function request(event) {
+  const id = Array.from(new Uint8Array(event.initData)).join(",");
+  if (seen.has(id)) return;
+  seen.add(id);
+  log("encrypted " + event.initDataType);
+  const session = video.mediaKeys.createSession("temporary");
+  sessions.push(session);
+  session.onmessage = e => license(session, e).catch(err => fail("license", err));
+  session.onkeystatuseschange = () => {
+    session.keyStatuses.forEach(status => {
+      log("status " + status);
+    });
+  };
+  await session.generateRequest(event.initDataType, event.initData);
+}
+// Fixed representations from shaka-demo-assets/angel-one-widevine/dash.mpd.
+const tracks = [
+  ['video/mp4; codecs="avc1.4d401f"', "v-0360p-0750k-libx264.mp4"],
+  ['audio/mp4; codecs="mp4a.40.2"', "a-eng-0128k-aac-2c.mp4"]
+];
+function frame(event) {
+  const q = video.getVideoPlaybackQuality();
+  log(event + " t=" + video.currentTime.toFixed(2) + " frames=" + q.totalVideoFrames +
+      " drops=" + q.droppedVideoFrames + " usable=" + usable());
+}
+async function run() {
+  const access = await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
+    initDataTypes:["cenc"], sessionTypes:["temporary"],
+    videoCapabilities:[{contentType: tracks[0][0]}],
+    audioCapabilities:[{contentType: tracks[1][0]}]
+  }]);
+  await video.setMediaKeys(await access.createMediaKeys());
+  log("keys attached");
+  video.onencrypted = event => request(event).catch(e => fail("request", e));
+  video.onerror = () => finish("FAIL video error " + video.error.code);
+  video.onwaitingforkey = () => log("waiting for key");
+  video.onended = () => {
+    frame("ended");
+    const complete = video.currentTime >= 59 && accepted && usable() && presented;
+    finish(complete ? "PASS" : "FAIL incomplete playback");
+  };
+  video.onplaying = () => frame("playing");
+  if (video.requestVideoFrameCallback) {
+    function presented(now, meta) {
+      if (accepted && usable() && meta.mediaTime >= 30) {
+        presented = true;
+        frame("presented " + meta.width + "x" + meta.height);
+      } else {
+        video.requestVideoFrameCallback(presented);
+      }
+    }
+    video.requestVideoFrameCallback(presented);
+  }
+  let next = 5;
+  video.ontimeupdate = () => {
+    if (video.currentTime >= next) { frame("progress"); next += 15; }
+  };
+  const media = new MediaSource();
+  const open = new Promise(resolve => media.onsourceopen = resolve);
+  video.src = URL.createObjectURL(media);
+  await open;
+  await Promise.all(tracks.map(async ([type, file]) => {
+    const buffer = media.addSourceBuffer(type);
+    const res = await fetch("https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/" + file);
+    if (!res.ok) throw Error(file + " HTTP " + res.status);
+    const data = await res.arrayBuffer();
+    log("received " + type.slice(0,5));
+    await new Promise((ok, reject) => {
+      buffer.onupdateend = ok;
+      buffer.onerror = () => reject(Error(type));
+      buffer.appendBuffer(data);
+    });
+  }));
+  media.endOfStream();
+  await video.play();
+}
+run().catch(e => fail("player", e));
+</script>
+</body>
+</html>

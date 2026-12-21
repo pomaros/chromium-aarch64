@@ -127,7 +127,38 @@ software rendering and the unmodified Linux ARM64 package described above.
 The media page created Widevine MediaKeys for VP8, VP9 profile 0 and AVC.
 AV1 was unavailable. The combined check also passed. Separately, a muted
 four-second AVC/AAC clip played through MSE at 480 × 270 with 96 frames
-and zero reported drops. These results leave audio output, service
-authorization, encrypted playback and the physical M1 unverified.
-The RAM profile logged cache and LevelDB errors, so session persistence
-also needs a separate check.
+and zero reported drops.
+
+## Play the encrypted test stream
+
+Start this check only when the guest has network access and a correct
+clock. It fetches the 60-second [Angel One Widevine demo](https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/dash.mpd)
+and sends a temporary EME license request to the Widevine test proxy
+listed in the [Shaka Player demo catalog](https://github.com/shaka-project/shaka-player/blob/main/demo/common/assets.js).
+It requires no streaming account. The preview contains the test page.
+The media, CDM and license stay outside the package.
+
+Wait until the desktop is ready. In QEMU, opening Chromium over Wanderer
+during the desktop check can stop the VM before playback finishes. Start
+the one-shot server on the same loopback port as the other checks.
+
+```text
+Run >NIL: <NIL: BROWSE:ServeWidevine
+Execute BROWSE:StartChromium http://127.0.0.1:19858/
+```
+
+Look for `PASS` in the page header or `STREAM PASS` on the console. The
+page loads fixed AVC and AAC representations through MSE with muted audio.
+The check requires a successful license update, usable keys, a video frame
+reported by the compositor at or beyond 30 seconds with usable keys, and
+the end of playback at 59 seconds or later. Check two guest screenshots
+during playback to confirm that the window itself is updating. A profile
+error dialog can obscure the picture even while playback continues.
+
+On December 21 the same VM configuration played the full 60 seconds at
+480 x 360. The player waited for a key at 8 seconds, resumed after the
+license update and reported 1,500 frames with 3 dropped. Two screenshots
+15 seconds apart confirmed that the image changed. This check covers
+only that test stream. Audio output, subscription playback and the
+physical M1 still need separate tests. The RAM profile logged cache and
+LevelDB errors. Treat it as disposable.
