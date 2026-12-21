@@ -1,0 +1,69 @@
+diff --git a/chrome/app/aros_close_trace.cc b/chrome/app/aros_close_trace.cc
+--- a/chrome/app/aros_close_trace.cc
++++ b/chrome/app/aros_close_trace.cc
+@@ -31,7 +31,7 @@
+     snprintf(line, sizeof(line),
+              "[Chromium:AROS:CloseTrace] pid=%d tid=%lld close(%d)=%d errno=%d "
+              "thread=%s callerrel=%+lld\n",
+-             (int)getpid(), (long long)base::PlatformThread::CurrentId(), fd, ret, ret == 0 ? 0 : saved_errno,
++             (int)getpid(), (long long)base::PlatformThread::CurrentId().raw(), fd, ret, ret == 0 ? 0 : saved_errno,
+              base::PlatformThread::GetName(),
+              // Relative to this function, so it maps to a symbol in the
+              // unstripped binary whatever address the process loaded at.
+@@ -63,7 +63,7 @@
+     char line[320];
+     snprintf(line, sizeof(line),
+              "[Chromium:AROS:OpenTrace] pid=%d tid=%lld open(%.160s)=%d thread=%s\n",
+-             (int)getpid(), (long long)base::PlatformThread::CurrentId(), path ? path : "(null)", ret,
++             (int)getpid(), (long long)base::PlatformThread::CurrentId().raw(), path ? path : "(null)", ret,
+              base::PlatformThread::GetName());
+     ArosKPutStr(line);
+     errno = saved_errno;
+diff --git a/chrome/app/aros_v8_heap_owner.cc b/chrome/app/aros_v8_heap_owner.cc
+--- a/chrome/app/aros_v8_heap_owner.cc
++++ b/chrome/app/aros_v8_heap_owner.cc
+@@ -13,14 +13,14 @@
+ #include <exec/libraries.h>
+ #include <proto/exec.h>
+ 
+-#include "partition_alloc/partition_alloc_buildflags.h"
++#include "partition_alloc/buildflags.h"
+ 
+-#if !BUILDFLAG(HAS_64_BIT_POINTERS)
++#if !PA_BUILDFLAG(HAS_64_BIT_POINTERS)
+ #include "partition_alloc/address_pool_manager_bitmap.h"
+ #endif
+ 
+ extern "C" void ArosKPutStr(const char*) asm("KPutStr");
+-#if BUILDFLAG(HAS_64_BIT_POINTERS)
++#if PA_BUILDFLAG(HAS_64_BIT_POINTERS)
+ extern "C" uintptr_t ArosPartitionAllocRegularPoolBase();
+ extern "C" size_t ArosPartitionAllocRegularPoolSize();
+ #endif
+@@ -45,7 +45,7 @@
+                   struct Library*, V8Base, 23, V8);
+ }
+ 
+-#if !BUILDFLAG(HAS_64_BIT_POINTERS)
++#if !PA_BUILDFLAG(HAS_64_BIT_POINTERS)
+ bool g_registered_check = false;
+ 
+ // PartitionAlloc reserves super pages wherever AROS has room: there is no
+@@ -71,7 +71,7 @@
+ }  // namespace
+ 
+ void ArosRegisterHeapWithV8Library() {
+-#if BUILDFLAG(HAS_64_BIT_POINTERS)
++#if PA_BUILDFLAG(HAS_64_BIT_POINTERS)
+   const uintptr_t base = ArosPartitionAllocRegularPoolBase();
+   const size_t size = ArosPartitionAllocRegularPoolSize();
+   char line[160];
+@@ -128,7 +128,7 @@
+     V8OwnerRangeRemove(g_v8_base, reinterpret_cast<APTR>(g_registered_base));
+     g_registered_base = 0;
+   }
+-#if !BUILDFLAG(HAS_64_BIT_POINTERS)
++#if !PA_BUILDFLAG(HAS_64_BIT_POINTERS)
+   if (g_registered_check) {
+     V8OwnerCheckRemove(g_v8_base, reinterpret_cast<APTR>(&OwnedByChromiumHeap));
+     g_registered_check = false;

@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 QUEUE = "a6d174dad3b31063dccf291086af64584d314821"
@@ -65,6 +66,30 @@ def install(path, data, check_only):
         f.write(data)
 
 
+def credentials_headers(upstream, sdk, tools, check_only):
+    """Generate the pinned keyring ABI in the private browser SDK."""
+    patch = upstream / "aros/credentials-library-master.patch"
+    require(hashlib.sha256(patch.read_bytes()).hexdigest() ==
+            "be0b355c17eaad06e7eb0d75974d8cf32706a714b027789c84c18f625c43e128",
+            "Unexpected credentials.library patch")
+    module = Path("workbench/libs/credentials")
+    conf = module / "credentials.conf"
+    header = module / "include/credentials.h"
+    with tempfile.TemporaryDirectory() as temp:
+        dest = Path(temp) / "include"
+        subprocess.run(["git", "apply", "--include=" + str(conf),
+                        "--include=" + str(header), patch], cwd=temp, check=True)
+        for directory in ("clib", "defines", "inline", "proto"):
+            (dest / directory).mkdir(parents=True)
+        subprocess.run([tools.resolve() / "genmodule", "-c", conf, "-d", dest,
+                        "writeincludes", "credentials", "library"], cwd=temp, check=True)
+        require((dest / "proto/credentials.h").is_file(), "Missing credentials interface")
+        install(sdk / "include/libraries/credentials.h", (Path(temp) / header).read_bytes(),
+                check_only)
+        for path in dest.glob("*/*.h"):
+            install(sdk / "include" / path.relative_to(dest), path.read_bytes(), check_only)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("work", "local", "llvm", "sdk", "tools"):
@@ -85,6 +110,11 @@ def main():
                  a.tools / "genmodule", a.local / "clang156/bin/clang",
                  a.sdk / "lib/libpthread.a"):
         require(tool.is_file(), "Missing input " + str(tool))
+    parser_header = "third_party/hunspell/src/parsers/textparser.hxx"
+    require((src / parser_header).is_file() and
+            git(src, "hash-object", parser_header) == git(src, "rev-parse", ":" + parser_header),
+            "Restore the pinned Hunspell header " + parser_header)
+    credentials_headers(upstream, a.sdk, a.tools, a.check)
     for name, header in (("dragonbox", "dragonbox/dragonbox.h"), ("fxdiv", "fxdiv.h")):
         path = f"third_party/{name}/src"
         dep = src / path
@@ -99,7 +129,7 @@ def main():
                   "base-libcxx.patch", "skia-user-config.patch", "skia-optional-point.patch",
                   "aros-bindgen.patch", "farmhash-arm64.patch", "origin-comparison.patch",
                   "optional-fallbacks.patch", "xr-transform.patch",
-                  "browser-libcxx.patch"):
+                  "browser-libcxx.patch", "chrome-app-api.patch"):
         overlay(src, patch, a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)

@@ -82,10 +82,17 @@ generated WebUI GRIT parts. Follow component GRIT references outside the
 resources directory too, including `components/local_state` and the HTML,
 scripts, models and styles in `components/dom_distiller/core`.
 Keep the `.hxx` headers under `third_party/hunspell/src/hunspell` with the
-spell checker sources.
+spell checker sources and include `third_party/hunspell/src/parsers/textparser.hxx`.
 Include the bundled scripts from `third_party/readability/modded_src`
 and audio files in `components/neterror/resources/sounds`. Ninja discovers
 some of these inputs only after the first successful resource generation.
+
+The browser overlay reads the numeric thread ID through `PlatformThreadId::raw()`
+and uses PartitionAlloc’s own generated build flags for V8 heap ownership.
+Preparation generates the Credentials interface from the pinned queue with
+the matching `genmodule` and installs only the headers in the private SDK.
+The target needs a compatible `credentials.library` and a usable keyring
+for encrypted storage. The headers alone do not provide that service.
 
 The browser uses Chromium's per-platform defaults for Ozone and Aura.
 This enables both on AROS while keeping them out of the macOS host tools.
