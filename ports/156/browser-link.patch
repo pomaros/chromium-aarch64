@@ -1,0 +1,177 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -3,6 +3,10 @@
+ # found in the LICENSE file.
+ 
+ import("//build/config/chrome_build.gni")
++if (is_aros) {
++  import("//cef/libcef/features/features.gni")
++}
++_aros_cef = is_aros && current_cpu == "arm64" && enable_cef
+ import("//build/config/chromeos/args.gni")
+ import("//build/config/compiler/compiler.gni")
+ import("//build/config/compiler/pgo/pgo.gni")
+@@ -112,6 +116,9 @@
+ # on Chrome and the main DLLs it uses, it will transitively assert that those
+ # targets also have no deps on disallowed things.
+ group("assert_no_deps") {
++  if (_aros_cef) {
++    testonly = true
++  }
+   deps = []
+ 
+   if (is_android) {
+@@ -132,6 +139,9 @@
+ 
+ if (!is_android && !is_mac) {
+   group("chrome") {
++    if (_aros_cef) {
++      testonly = true
++    }
+     public_deps = [
+       ":chrome_initial",
+ 
+@@ -161,6 +171,9 @@
+   }
+ 
+   executable("chrome_initial") {
++    if (_aros_cef) {
++      testonly = true
++    }
+     configs -= [ "//build/config/compiler:thinlto_optimize_default" ]
+     configs += [ "//build/config/compiler:thinlto_optimize_max" ]
+     output_name = _chrome_output_name
+@@ -297,6 +310,9 @@
+           "app/aros_v8_heap_owner.h",
+         ]
+         configs += [ ":aros_close_trace" ]
++        if (_aros_cef) {
++          deps += [ "//cef:libcef" ]
++        }
+       }
+     }
+ 
+@@ -516,6 +532,9 @@
+   }
+ 
+   group("chrome") {
++    if (_aros_cef) {
++      testonly = true
++    }
+     deps = [ ":chrome_app" ]
+ 
+     data_deps = [ ":chrome_app" ]
+@@ -2178,9 +2197,10 @@
+   # __wrap_close (base/files/scoped_file.cc), which logs when
+   # CHROMIUM_CLOSE_TRACE is set.
+   config("aros_close_trace") {
++    libs = [ "pomaros_browser" ]
+     ldflags = [
+-      "-Wl,--wrap=__posixc_close",
+-      "-Wl,--wrap=__posixc_open",
++      "-Wl,--wrap=close",
++      "-Wl,--wrap=open",
+       "-Wl,--wrap=pthread_create",
+     ]
+   }
+diff --git a/chrome/app/aros_close_trace.cc b/chrome/app/aros_close_trace.cc
+--- a/chrome/app/aros_close_trace.cc
++++ b/chrome/app/aros_close_trace.cc
+@@ -14,17 +14,17 @@
+ extern "C" void ArosKPutStr(const char*) asm("KPutStr");
+ 
+ // Diagnostic: every close() the chrome executable makes goes through here
+-// (posixc names it __posixc_close; linked with -Wl,--wrap=__posixc_close). With a global CHROMIUM_CLOSE_TRACE variable
++// (linked with -Wl,--wrap=close). With a global CHROMIUM_CLOSE_TRACE variable
+ // (SetEnv), each close of a descriptor above stderr is written to serial
+ // with its result, thread and caller, to find who closes a descriptor twice.
+-extern "C" int __real___posixc_close(int fd);
+-extern "C" int __wrap___posixc_close(int fd) {
++extern "C" int __real_close(int fd);
++extern "C" int __wrap_close(int fd) {
+   static int trace = -1;
+   if (trace < 0)
+     // A global AROS variable is a file in ENV:; posixc getenv() only sees
+     // its own per-process environment, so test for the file.
+     trace = access("ENV:CHROMIUM_CLOSE_TRACE", F_OK) == 0 ? 1 : 0;
+-  const int ret = __real___posixc_close(fd);
++  const int ret = __real_close(fd);
+   if (trace && fd > 2) {
+     const int saved_errno = errno;
+     char line[240];
+@@ -36,7 +36,7 @@
+              // Relative to this function, so it maps to a symbol in the
+              // unstripped binary whatever address the process loaded at.
+              (long long)((const char*)__builtin_return_address(0) -
+-                         (const char*)&__wrap___posixc_close));
++                         (const char*)&__wrap_close));
+     ArosKPutStr(line);
+     errno = saved_errno;
+   }
+@@ -45,8 +45,8 @@
+ 
+ // The open side of the same trace: which task a descriptor was created on,
+ // so a close that fails with EBADF can be matched to its open.
+-extern "C" int __real___posixc_open(const char* path, int flags, ...);
+-extern "C" int __wrap___posixc_open(const char* path, int flags, ...) {
++extern "C" int __real_open(const char* path, int flags, ...);
++extern "C" int __wrap_open(const char* path, int flags, ...) {
+   int mode = 0;
+   if (flags & O_CREAT) {
+     va_list args;
+@@ -54,7 +54,7 @@
+     mode = va_arg(args, int);
+     va_end(args);
+   }
+-  const int ret = __real___posixc_open(path, flags, mode);
++  const int ret = __real_open(path, flags, mode);
+   static int trace = -1;
+   if (trace < 0)
+     trace = access("ENV:CHROMIUM_CLOSE_TRACE", F_OK) == 0 ? 1 : 0;
+diff --git a/build/config/aros/v8_library/v8_function_imports.txt b/build/config/aros/v8_library/v8_function_imports.txt
+--- a/build/config/aros/v8_library/v8_function_imports.txt
++++ b/build/config/aros/v8_library/v8_function_imports.txt
+@@ -842,3 +842,42 @@
+ _ZNK2v86String9WriteUtf8EPNS_7IsolateEPcmiPm
+ _ZNK2v88External5ValueEt
+ _ZNK2v88Function17GetScriptLocationEv
++
++# AArch64 AROS libc++ imports verified against the 156 engine.
++_ZN12v8_inspector14V8StackTraceIdC1EmNSt3__14pairIllEEb
++_ZN12v8_inspector14V8StackTraceIdC2EmNSt3__14pairIllEEb
++_ZN2v810StackTrace17CurrentScriptDataEPNS_7IsolateENSt3__14spanINS0_10ScriptDataELm18446744073709551615EEE
++_ZN2v811ArrayBuffer3NewEPNS_7IsolateENSt3__110shared_ptrINS_12BackingStoreEEE
++_ZN2v811CpuProfiler13CollectSampleEPNS_7IsolateENSt3__18optionalImEE
++_ZN2v811CpuProfiler14StartProfilingENS_5LocalINS_6StringEEENS_19CpuProfilingOptionsENSt3__110unique_ptrINS_24DiscardedSamplesDelegateENS5_14default_deleteIS7_EEEE
++_ZN2v813WasmStreaming39SetMoreFunctionsCanBeSerializedCallbackENSt3__18functionIFvNS_18CompiledWasmModuleEEEE
++_ZN2v813WasmStreaming6FinishERKNSt3__18functionIFvRNS0_22ModuleCachingInterfaceEEEE
++_ZN2v814ScriptCompiler14StreamedSourceC1ENSt3__110unique_ptrINS0_20ExternalSourceStreamENS2_14default_deleteIS4_EEEENS1_8EncodingE
++_ZN2v814ScriptCompiler14StreamedSourceC1ENSt3__110unique_ptrINS0_28FlexibleExternalSourceStreamENS2_14default_deleteIS4_EEEE
++_ZN2v814ScriptCompiler14StreamedSourceC2ENSt3__110unique_ptrINS0_20ExternalSourceStreamENS2_14default_deleteIS4_EEEENS1_8EncodingE
++_ZN2v814ScriptCompiler14StreamedSourceC2ENSt3__110unique_ptrINS0_28FlexibleExternalSourceStreamENS2_14default_deleteIS4_EEEE
++_ZN2v814ScriptCompiler23StartConsumingCodeCacheEPNS_7IsolateENSt3__110unique_ptrINS0_10CachedDataENS3_14default_deleteIS5_EEEE
++_ZN2v814ScriptCompiler35StartConsumingCodeCacheOnBackgroundEPNS_7IsolateENSt3__110unique_ptrINS0_10CachedDataENS3_14default_deleteIS5_EEEE
++_ZN2v815ArrayBufferView11GetContentsENSt3__14spanIhLm18446744073709551615EEE
++_ZN2v816FunctionTemplate14SetCallHandlerEPFvRKNS_20FunctionCallbackInfoINS_5ValueEEEENS_5LocalINS_4DataEEENS_14SideEffectTypeERKNSt3__14spanIKNS_9CFunctionELm18446744073709551615EEE
++_ZN2v816FunctionTemplate25NewWithCFunctionOverloadsEPNS_7IsolateEPFvRKNS_20FunctionCallbackInfoINS_5ValueEEEENS_5LocalIS4_EENSA_INS_9SignatureEEEiNS_19ConstructorBehaviorENS_14SideEffectTypeERKNSt3__14spanIKNS_9CFunctionELm18446744073709551615EEE
++_ZN2v816WasmModuleObject7CompileEPNS_7IsolateENSt3__14spanIKhLm18446744073709551615EEE
++_ZN2v817SharedArrayBuffer3NewEPNS_7IsolateENSt3__110shared_ptrINS_12BackingStoreEEE
++_ZN2v817ValueDeserializer31SetSharedImmutableBackingStoresENSt3__16vectorINS1_10shared_ptrINS_12BackingStoreEEENS1_9allocatorIS5_EEEE
++_ZN2v818DictionaryTemplate11NewInstanceENS_5LocalINS_7ContextEEENSt3__14spanINS_10MaybeLocalINS_5ValueEEELm18446744073709551615EEE
++_ZN2v818DictionaryTemplate3NewEPNS_7IsolateENSt3__14spanIKNS3_17basic_string_viewIcNS3_11char_traitsIcEEEELm18446744073709551615EEE
++_ZN2v821WasmModuleCompilation6FinishEPNS_7IsolateERKNSt3__18functionIFvRNS_13WasmStreaming22ModuleCachingInterfaceEEEERKNS4_IFvNS3_7variantIJNS_5LocalINS_16WasmModuleObjectEEENSD_INS_5ValueEEEEEEEEE
++_ZN2v84JSON5ParseENS_5LocalINS_7ContextEEENS1_INS_6StringEEENSt3__18optionalINS_12ScriptOriginEEE
++_ZN2v85Array3NewENS_5LocalINS_7ContextEEEmNSt3__18functionIFNS_10MaybeLocalINS_5ValueEEEvEEE
++_ZN2v86Module21CreateSyntheticModuleEPNS_7IsolateENS_5LocalINS_6StringEEERKNSt3__14spanIKS5_Lm18446744073709551615EEEPFNS_10MaybeLocalINS_7PromiseEEENS3_INS_7ContextEEENS3_IS0_EEENS3_INS_4DataEEE
++_ZN2v87CppHeap36CollectCustomSpaceStatisticsAtLastGCENSt3__16vectorIN5cppgc16CustomSpaceIndexENS1_9allocatorIS4_EEEENS1_10unique_ptrINS_29CustomSpaceStatisticsReceiverENS1_14default_deleteIS9_EEEE
++_ZN2v87Isolate13MeasureMemoryENSt3__110unique_ptrINS_21MeasureMemoryDelegateENS1_14default_deleteIS3_EEEENS_22MeasureMemoryExecutionE
++_ZN2v87Isolate18SetMetricsRecorderERKNSt3__110shared_ptrINS_7metrics8RecorderEEE
++_ZN2v87Isolate19RetryCustomAllocateENSt3__18functionIFbvEEE
++_ZN2v87Isolate22SetAddCrashKeyCallbackEPFvNS_10CrashKeyIdERKNSt3__112basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEEE
++_ZN2v87Isolate26SetCrashKeyStringCallbacksENSt3__18functionIFPvPKcNS_12CrashKeySizeEEEENS2_IFvS3_NS1_17basic_string_viewIcNS1_11char_traitsIcEEEEEEE
++_ZN2v87Isolate35SetReleaseCppHeapCallbackForTestingEPFvNSt3__110unique_ptrINS_7CppHeapENS1_14default_deleteIS3_EEEEE
++_ZN2v87Isolate38ValidateAndCanonicalizeUnicodeLocaleIdENSt3__117basic_string_viewIcNS1_11char_traitsIcEEEE
++_ZN2v87Message22PrintCurrentStackTraceEPNS_7IsolateERNSt3__113basic_ostreamIcNS3_11char_traitsIcEEEEPFbS2_NS_5LocalINS_6StringEEEE
++_ZN5cppgc8internal22EnsureGCInfoIndexTrait17EnsureGCInfoIndexERNSt3__16atomicItEEPFvPNS_7VisitorEPKvEPFNS0_14HeapObjectNameES9_NS0_30HeapObjectNameForUnnamedObjectEE
++_ZN5cppgc8internal22EnsureGCInfoIndexTrait17EnsureGCInfoIndexERNSt3__16atomicItEEPFvPNS_7VisitorEPKvEPFvPvEPFNS0_14HeapObjectNameES9_NS0_30HeapObjectNameForUnnamedObjectEE

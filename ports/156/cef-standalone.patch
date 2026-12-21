@@ -1,0 +1,13 @@
+diff --git a/libcef/common/chrome/chrome_main_delegate_cef.cc b/libcef/common/chrome/chrome_main_delegate_cef.cc
+--- a/libcef/common/chrome/chrome_main_delegate_cef.cc
++++ b/libcef/common/chrome/chrome_main_delegate_cef.cc
+@@ -57,7 +57,8 @@
+ #include "base/aros/initial_command_line.h"
+ // CEF does not link chrome_main.cc. Preserve each embedding application's
+ // original arguments before CEF or Chrome modifies its working command line.
+-const base::CommandLine& GetInitialBrowserCommandLine() {
++// Standalone chrome_main.cc supplies the strong definition when linked.
++__attribute__((weak)) const base::CommandLine& GetInitialBrowserCommandLine() {
+   return base::aros::InitialCommandLineForCurrentProcess();
+ }
+ #endif

@@ -116,8 +116,9 @@ Append `--check` to prepare.py to verify an existing setup. The script checks
 the manifest digest, all patch digests, bases and staged Git trees. This check
 does not inspect unrelated unstaged files or provision the DEPS checkout.
 The Rust probe applies the pinned AROS standard library changes to the private
-Chromium Rust toolchain. The CEF overlay refreshes only AROS API hashes for
-the native task handle. The consumer test uses the V8 headers for the expected
+Chromium Rust toolchain. The CEF overlays refresh the AROS API hashes for
+the native task handle and make the CEF command-line fallback weak so the
+standalone browser can supply its own original arguments. The consumer test uses the V8 headers for the expected
 version. Check the upstream patches again before moving these fixes forward.
 
 Build [LinuxSO and the native probes](LINUXSO.md) with the pinned queue.
@@ -128,7 +129,21 @@ Generate the client import archives with `"$PORT/v8-imports"` and, if absent,
 genmodule and headers. The resident check compiles the C++ bridge in a private
 copy using the pinned aros-web embedder and checks the vector configuration.
 
+For the ARM64 browser link, use the [LLVM 20.1.0 libc++ source archive](https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.0/libcxx-20.1.0.src.tar.xz).
+The helper verifies its digest and builds the floating-point output routines
+omitted by the AROS libc++ build, using the existing Ryu objects from the
+toolchain. It adds the same seven Rust support units as the V8 test.
+Keep the LLVM license and exceptions with distributed binaries. A second
+run with `--check` compares the rebuilt archive with the installed one.
+
+The ARM64 CEF browser is a test target because the complete CEF archive
+depends on test support. Build the resident V8 import table from the same
+updated `v8_function_imports.txt` as the browser. The additional libc++
+names include both constructor variants where present in the engine.
+The file trace wraps the SDK's public open and close symbols.
+
 ```sh
+python3 "$PORT/build-browser-support.py" /path/to/libcxx-20.1.0.src.tar.xz
 cd src
 "$GN" gen out/v8-arm64 --root-target=//v8:v8_monolith --root-pattern=//v8:v8_monolith
 "$GN" gen out/chrome-arm64 --root-target=//pomaros156:browser --root-pattern=//pomaros156:browser
