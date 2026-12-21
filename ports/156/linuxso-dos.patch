@@ -1,0 +1,155 @@
+--- a/compiler/linuxso/lso_elf.c
++++ b/compiler/linuxso/lso_elf.c
+@@ -15,6 +15,7 @@
+ #include <exec/memory.h>
+ #include <aros/debug.h>
+ 
++#include <errno.h>
+ #include <fcntl.h>
+ #include <pthread.h>
+ #include <unistd.h>
+@@ -135,13 +136,35 @@
+     va_end(ap);
+ }
+ 
+-static int read_at(int fd, void *buf, size_t len, uint64_t off)
++/* The caller can supply a DOS volume path even in a -nix process.
++ * Keep one private DOS handle for that case so path conversion and
++ * the caller's POSIX descriptor table do not affect module reads. */
++struct lso_input {
++    BPTR file;
++    int posix;
++};
++
++static void close_input(struct lso_input *in)
++{
++    if (in->file)
++        Close(in->file);
++    if (in->posix >= 0)
++        close(in->posix);
++    in->file = BNULL;
++    in->posix = -1;
++}
++
++static int read_at(struct lso_input in, void *buf, size_t len, uint64_t off)
+ {
+     size_t done = 0;
+ 
++    if (in.file && (off > INT32_MAX || len > INT32_MAX - off ||
++                    Seek(in.file, (LONG)off, OFFSET_BEGINNING) == -1))
++        return -1;
+     while (done < len)
+     {
+-        ssize_t n = pread(fd, (char *)buf + done, len - done, (off_t)(off + done));
++        ssize_t n = in.file ? Read(in.file, (char *)buf + done, (LONG)(len - done))
++                            : pread(in.posix, (char *)buf + done, len - done, (off_t)(off + done));
+         if (n <= 0)
+             return -1;
+         done += n;
+@@ -550,7 +573,9 @@
+     lso_Phdr *ph = NULL;
+     lso_Shdr *sh = NULL;
+     char *shstr = NULL;
+-    int fd = -1, i;
++    struct lso_input input = { BNULL, -1 };
++    const char *separator = strpbrk(path, ":/");
++    int i;
+     uintptr_t lo = ~(uintptr_t)0, hi = 0;
+     const lso_Dyn *dyn = NULL;
+     const lso_Rela *rela = NULL, *jmprel = NULL;
+@@ -580,13 +605,25 @@
+     so->path = dupstr(path);
+     so->unixpath = unix_path(path);
+ 
+-    fd = open(path, O_RDONLY);
+-    if (fd < 0)
+-    {
+-        seterr(errbuf, errlen, "cannot open %s", path);
+-        goto fail;
+-    }
+-    if (read_at(fd, &eh, sizeof(eh), 0) < 0 || memcmp(eh.e_ident, "\177ELF\002\001", 6) != 0)
++    if (separator && *separator == ':')
++    {
++        input.file = Open((CONST_STRPTR)path, MODE_OLDFILE);
++        if (!input.file)
++        {
++            seterr(errbuf, errlen, "cannot open %s (IoErr %ld)", path, (long)IoErr());
++            goto fail;
++        }
++    }
++    else
++    {
++        input.posix = open(path, O_RDONLY);
++        if (input.posix < 0)
++        {
++            seterr(errbuf, errlen, "cannot open %s (errno %d)", path, errno);
++            goto fail;
++        }
++    }
++    if (read_at(input, &eh, sizeof(eh), 0) < 0 || memcmp(eh.e_ident, "\177ELF\002\001", 6) != 0)
+     {
+         seterr(errbuf, errlen, "%s: not an ELF64 little-endian object", path);
+         goto fail;
+@@ -604,7 +641,7 @@
+     }
+ 
+     ph = AllocVec(eh.e_phnum * sizeof(lso_Phdr), MEMF_ANY);
+-    if (!ph || read_at(fd, ph, eh.e_phnum * sizeof(lso_Phdr), eh.e_phoff) < 0)
++    if (!ph || read_at(input, ph, eh.e_phnum * sizeof(lso_Phdr), eh.e_phoff) < 0)
+     {
+         seterr(errbuf, errlen, "%s: cannot read program headers", path);
+         goto fail;
+@@ -675,7 +712,7 @@
+         {
+         case LSO_PT_LOAD:
+             if (p->p_filesz &&
+-                read_at(fd, (void *)(so->base + p->p_vaddr), p->p_filesz, p->p_offset) < 0)
++                read_at(input, (void *)(so->base + p->p_vaddr), p->p_filesz, p->p_offset) < 0)
+             {
+                 seterr(errbuf, errlen, "%s: short read on segment %d", path, i);
+                 goto fail;
+@@ -880,10 +917,10 @@
+         eh.e_shstrndx < eh.e_shnum)
+     {
+         sh = AllocVec(eh.e_shnum * sizeof(lso_Shdr), MEMF_ANY);
+-        if (sh && read_at(fd, sh, eh.e_shnum * sizeof(lso_Shdr), eh.e_shoff) == 0)
++        if (sh && read_at(input, sh, eh.e_shnum * sizeof(lso_Shdr), eh.e_shoff) == 0)
+         {
+             shstr = AllocVec(sh[eh.e_shstrndx].sh_size + 1, MEMF_ANY | MEMF_CLEAR);
+-            if (shstr && read_at(fd, shstr, sh[eh.e_shstrndx].sh_size, sh[eh.e_shstrndx].sh_offset) == 0)
++            if (shstr && read_at(input, shstr, sh[eh.e_shstrndx].sh_size, sh[eh.e_shstrndx].sh_offset) == 0)
+             {
+                 for (i = 0; i < eh.e_shnum; i++)
+                 {
+@@ -924,8 +961,8 @@
+     FreeVec(shstr);
+     FreeVec(sh);
+     FreeVec(ph);
+-    close(fd);
+-    shstr = NULL; sh = NULL; ph = NULL; fd = -1;
++    close_input(&input);
++    shstr = NULL; sh = NULL; ph = NULL;
+ 
+     ObtainSemaphore(&lso_lock);
+     AddHead((struct List *)&lso_objects, (struct Node *)&so->node);
+@@ -965,8 +1002,7 @@
+     FreeVec(shstr);
+     FreeVec(sh);
+     FreeVec(ph);
+-    if (fd >= 0)
+-        close(fd);
++    close_input(&input);
+     ObtainSemaphore(&lso_lock);
+     if (so->tls_modid && so->tls_modid == lso_next_tls_modid - 1)
+         lso_next_tls_modid--;
+--- a/compiler/linuxso/linuxso.h
++++ b/compiler/linuxso/linuxso.h
+@@ -33,7 +33,7 @@
+ struct LinuxSO;
+ 
+ /*
+- * Load `path` (an AROS or unix-style path, opened through posixc).  On
++ * Load `path` (DOS volume path or POSIX path).  On
+  * failure NULL is returned and, if errbuf is non-NULL, a one-line reason is
+  * copied into it (unresolved symbols are listed).
+  */

@@ -1,0 +1,67 @@
+--- a/compiler/linuxso/lso_shim.c
++++ b/compiler/linuxso/lso_shim.c
+@@ -12,6 +12,7 @@
+ #define _POSIX_C_SOURCE 200809L
+ 
+ #include <proto/exec.h>
++#include <proto/dos.h>
+ #include <proto/kernel.h>
+ #include <exec/memory.h>
+ #include <exec/tasks.h>
+@@ -52,6 +53,9 @@
+ /* glibc exports these as variables the guest reads through GLOB_DAT */
+ static FILE *lx_stdin, *lx_stdout, *lx_stderr;
+ static void *lx_libc_stack_end;
++static uintptr_t lx_stack_guard;
++static char lx_program[1024];
++static char *lx_short_name;
+ 
+ /* ---- misc ----------------------------------------------------------------- */
+ 
+@@ -682,6 +686,7 @@
+     { "__register_atfork",      (void *)lx_register_atfork },
+     { "__sched_cpucount",       (void *)lx_sched_cpucount },
+     { "__stack_chk_fail",       (void *)lx_stack_chk_fail },
++    { "__stack_chk_guard",      &lx_stack_guard },
+     { "__strncat_chk",          (void *)lx_strncat_chk },
+     { "__tls_get_addr",         (void *)lso_tls_get_addr },
+     { "__udivti3", (void *)__udivti3 },
+@@ -753,6 +758,7 @@
+     { "perror",                 (void *)lx_perror },
+     { "prctl",                  (void *)lx_prctl },
+     { "pread64",                (void *)lx_pread64 },
++    { "program_invocation_short_name", &lx_short_name },
+     { "pthread_attr_destroy",   (void *)lx_pthread_attr_destroy },
+     { "pthread_attr_getdetachstate", (void *)lx_pthread_attr_getdetachstate },
+     { "pthread_attr_getstacksize", (void *)lx_pthread_attr_getstacksize },
+@@ -860,6 +866,10 @@
+ {
+     size_t lo = 0, hi = SHIM_COUNT;
+ 
++    /* Refuse the import if the host could not seed the guard. */
++    if (!lx_stack_guard && !strcmp(name, "__stack_chk_guard"))
++        return NULL;
++
+     while (lo < hi)
+     {
+         size_t mid = (lo + hi) / 2;
+@@ -879,6 +889,19 @@
+     struct Task *t = FindTask(NULL);
+     size_t i;
+ 
++    /* The loader calls this once, before publishing any guest symbols.
++     * On little-endian glibc the first byte of the stack guard is zero. */
++    uintptr_t guard;
++    if (lso_getrandom(&guard, sizeof(guard)) == sizeof(guard))
++        lx_stack_guard = guard & ~(uintptr_t)0xff;
++
++    if (t->tc_Node.ln_Type != NT_PROCESS ||
++        !GetProgramName((STRPTR)lx_program, sizeof(lx_program)) || !lx_program[0])
++        snprintf(lx_program, sizeof(lx_program), "%s",
++                 t->tc_Node.ln_Name ? (const char *)t->tc_Node.ln_Name : "");
++    lx_program[sizeof(lx_program) - 1] = 0;
++    lx_short_name = (char *)FilePart((CONST_STRPTR)lx_program);
++
+     lx_stdin = stdin;
+     lx_stdout = stdout;
+     lx_stderr = stderr;

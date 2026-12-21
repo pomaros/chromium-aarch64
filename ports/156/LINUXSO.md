@@ -32,6 +32,13 @@ cp "$out/compiler/linuxso/linuxso.h" "$SDK/include/"
 cp "$out/liblinuxso.a" "$SDK/lib/"
 ```
 
+* Use DOS Open, Seek and Read with a private file handle for native volume
+  paths such as `BROWSE:CEF/module.so`. DOS offsets here are signed 32-bit.
+  POSIX paths continue through open and pread.
+* Provide glibc's `program_invocation_short_name` and `__stack_chk_guard`
+  data symbols. The loader seeds the latter once with host entropy. If
+  initialization fails, the guard stays unavailable and the required import
+  fails. The guest stack failure handler still aborts.
 * Require a probe result of exactly 1. The VM returns -1 for an unclaimed
   service. A truth test would mistake that for support.
 * Compile the syscall translation unit with Clang's -mgeneral-regs-only.
@@ -81,3 +88,25 @@ Wine and browser execution, full browser parity, hardware behavior, CDM
 playback or C++ exception propagation across the guest boundary. Clang
 rejected -mtls-dialect=trad on this target, so the traditional TLS variant
 remains untested.
+
+## ARM64 browser loader regression check
+
+The December 21 VM run used two CPUs and 4096 MiB. Rerun the raw probe
+with both `VMWORK0:raw.so` and `/VMWORK0/raw.so` and check for two passes.
+Run `Probe VMWORK0:glibc-data.so` to verify both data imports using a
+freestanding Linux library compiled with stack protection. This test
+requires no vendor files. Run `Probe VMWORK0:glibc-calls.so` to exercise
+the additional C locale, allocation, file, formatting, checked jump and
+ELF enumeration calls. The program header callback sees LinuxSO modules
+and can stop enumeration by returning a nonzero result. The implementation
+retains these modules while the callback runs outside the registry lock.
+Checked format calls reject count conversions. Checked jumps expect a
+saved AROS AArch64 context on the current task stack.
+
+Repeat the GNU hash, SysV hash, concurrent load, first-use TLS and both
+rejection cases above. Check each result in the transcript. Require six
+probe passes, two concurrency passes and two expected rejections with no
+failures. All ten commands passed.
+Two clean builds with the optional glibc tests produced identical
+liblinuxso.a archives with SHA-256
+`7cc9d166bec99e7e22815a802aec386e7678420754d0a5735af1817783f53d4e`.

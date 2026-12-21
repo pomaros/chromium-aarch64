@@ -1,0 +1,293 @@
+--- a/compiler/linuxso/linuxso_intern.h
++++ b/compiler/linuxso/linuxso_intern.h
+@@ -160,6 +160,8 @@
+ 
+ struct LinuxSO {
+     struct MinNode node;            /* on lso_objects */
++    lso_Phdr *phdr;
++    uint16_t phnum;
+     char *path;
+     char *unixpath;                 /* as reported in /proc/self/maps */
+     APTR alloc;                     /* AllocMem block */
+--- a/compiler/linuxso/lso_elf.c
++++ b/compiler/linuxso/lso_elf.c
+@@ -550,6 +550,7 @@
+     if (so->eh_object)
+         FreeMem(so->eh_object, 64);
+ #endif
++    FreeVec(so->phdr);
+     FreeVec(so->path);
+     FreeVec(so->unixpath);
+     FreeMem(so, sizeof(*so));
+@@ -960,25 +961,23 @@
+ 
+     FreeVec(shstr);
+     FreeVec(sh);
+-    FreeVec(ph);
++    so->phdr = ph;
++    so->phnum = eh.e_phnum;
+     close_input(&input);
+     shstr = NULL; sh = NULL; ph = NULL;
+ 
++#if defined(__aarch64__)
++    if (lso_guest_ranges_add(so))
++    {
++        unregister_frames(so);
++        seterr(errbuf, errlen, "%s: guest executable range table full", path);
++        goto fail;
++    }
++#endif
+     ObtainSemaphore(&lso_lock);
+     AddHead((struct List *)&lso_objects, (struct Node *)&so->node);
+     ReleaseSemaphore(&lso_lock);
+ 
+-#if defined(__aarch64__)
+-    if (lso_guest_ranges_add(so))
+-    {
+-        ObtainSemaphore(&lso_lock);
+-        Remove((struct Node *)&so->node);
+-        ReleaseSemaphore(&lso_lock);
+-        unregister_frames(so);
+-        seterr(errbuf, errlen, "%s: guest executable range table full", path);
+-        goto fail;
+-    }
+-#endif
+     /* constructors */
+     if (so->init)
+     {
+@@ -1017,7 +1016,10 @@
+ 
+     if (!so)
+         return -1;
+-    if (--so->refcount > 0)
++    ObtainSemaphore(&lso_lock);
++    int refs = --so->refcount;
++    ReleaseSemaphore(&lso_lock);
++    if (refs > 0)
+         return 0;
+ 
+     for (i = (int)so->fini_array_n - 1; i >= 0; i--)
+--- a/compiler/linuxso/lso_shim.c
++++ b/compiler/linuxso/lso_shim.c
+@@ -129,6 +129,141 @@
+     }
+ }
+ 
++/* C locale. glibc stores classification bits in network byte order. */
++static uint16_t lx_classes[384];
++static const uint16_t *lx_ctype = lx_classes + 128;
++static const uint16_t **lx_ctype_b_loc(void) { return &lx_ctype; }
++
++static uint16_t lx_class(int c)
++{
++    int upper = c >= 'A' && c <= 'Z', lower = c >= 'a' && c <= 'z';
++    int digit = c >= '0' && c <= '9', alpha = upper || lower;
++    int hex = digit || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
++    int space = c == ' ' || (c >= 9 && c <= 13);
++    int graph = c >= 33 && c <= 126, alnum = alpha || digit;
++    return __builtin_bswap16(upper | lower << 1 | alpha << 2 | digit << 3 |
++        hex << 4 | space << 5 | (graph || c == ' ') << 6 | graph << 7 |
++        (c == ' ' || c == 9) << 8 | ((c >= 0 && c < 32) || c == 127) << 9 |
++        (graph && !alnum) << 10 | alnum << 11);
++}
++
++static void *lx_memalign(size_t align, size_t size)
++{
++    void *p = NULL;
++    if (align < sizeof(void *)) align = sizeof(void *);
++    int err = posix_memalign(&p, align, size);
++    if (err) lso_set_errno(lso_errno_to_linux(err));
++    return p;
++}
++
++static int lx_open64_2(const char *path, int flags)
++{
++    /* Neither O_CREAT nor O_TMPFILE can be used without a mode. */
++    if ((flags & 0100) || (flags & 020040000) == 020040000)
++        lx_stack_chk_fail();
++    return lso_open(path, flags, 0);
++}
++
++static void *lx_memset_chk(void *dest, int value, size_t n, size_t size)
++{
++    if (n > size) lx_stack_chk_fail();
++    return memset(dest, value, n);
++}
++
++static char *lx_fgets_chk(char *dest, size_t size, int n, FILE *file)
++{
++    if (n <= 0) return NULL;
++    if ((size_t)n > size) lx_stack_chk_fail();
++    return fgets(dest, n, file);
++}
++
++/* The host CRT cannot check whether a format lives in a read-only
++ * mapping. Reject count conversions in fortified calls. */
++static void lx_check_format(const char *fmt, int flag)
++{
++    if (flag <= 0) return;
++    while ((fmt = strchr(fmt, '%')) != NULL)
++    {
++        ++fmt;
++        if (*fmt == '%') { ++fmt; continue; }
++        fmt += strspn(fmt, "0123456789$#0- +'I.*hljztLqZ");
++        if (!*fmt || !strchr("diouxXfFeEgGaAcCsSpm", *fmt))
++            lx_stack_chk_fail();
++        ++fmt;
++    }
++}
++
++static int lx_vfprintf_chk(FILE *file, int flag, const char *fmt, va_list args)
++{
++    lx_check_format(fmt, flag);
++    return vfprintf(file, fmt, args);
++}
++
++static int lx_vasprintf_chk(char **out, int flag, const char *fmt, va_list args)
++{
++    lx_check_format(fmt, flag);
++    return vasprintf(out, fmt, args);
++}
++
++static void lx_longjmp_chk(jmp_buf env, int value)
++{
++    /* The guest _setjmp binding uses AROS setjmp. See the saved SP
++     * slot in arch/aarch64-all/stdc/setjmp.s. */
++    _Static_assert(offsetof(struct __jmp_buf, regs[12]) == 104, "AROS saved SP");
++    const struct Task *task = FindTask(NULL);
++    uintptr_t sp = env[0].regs[12];
++    if ((sp & 15) || sp < (uintptr_t)__builtin_frame_address(0) ||
++        sp < (uintptr_t)task->tc_SPLower || sp > (uintptr_t)task->tc_SPUpper)
++        lx_stack_chk_fail();
++    longjmp(env, value);
++}
++
++/* The stable initial fields of the Linux dl_phdr_info ABI. */
++struct lx_phdr_info {
++    uintptr_t addr;
++    const char *name;
++    const lso_Phdr *phdr;
++    uint16_t phnum;
++};
++
++static int lx_iterate_phdr(int (*visit)(struct lx_phdr_info *, size_t, void *), void *data)
++{
++    struct LinuxSO *so, **snapshot;
++    size_t count = 0, index = 0;
++    int result = 0;
++
++    /* Keep modules alive across callbacks without holding the registry
++     * semaphore while running foreign code. */
++    ObtainSemaphore(&lso_lock);
++    ForeachNode(&lso_objects, so)
++        if (so->refcount > 0) count++;
++    if (!count) { ReleaseSemaphore(&lso_lock); return 0; }
++    snapshot = calloc(count, sizeof(*snapshot));
++    if (!snapshot)
++    {
++        ReleaseSemaphore(&lso_lock);
++        lso_set_errno(LX_ENOMEM);
++        return -1;
++    }
++    ForeachNode(&lso_objects, so)
++    {
++        if (so->refcount <= 0) continue;
++        so->refcount++;
++        snapshot[index++] = so;
++    }
++    ReleaseSemaphore(&lso_lock);
++
++    for (index = 0; index < count; ++index)
++    {
++        so = snapshot[index];
++        struct lx_phdr_info info = {so->base, so->unixpath, so->phdr, so->phnum};
++        if (!result) result = visit(&info, sizeof(info), data);
++        linuxso_close(so);
++    }
++    free(snapshot);
++    return result;
++}
++
+ /* glibc's ctype tables are indexed -128..255 through a pointer to entry 128 */
+ static int32_t ctype_tolower_tab[384];
+ static int32_t ctype_toupper_tab[384];
+@@ -146,6 +281,7 @@
+             lo = c - 'A' + 'a';
+         if (c >= 'a' && c <= 'z')
+             up = c - 'a' + 'A';
++        lx_classes[i] = lx_class(c);
+         ctype_tolower_tab[i] = lo;
+         ctype_toupper_tab[i] = up;
+     }
+@@ -669,20 +805,30 @@
+     { "_Unwind_Resume",         (void *)_Unwind_Resume },
+     { "_Unwind_SetGR",          (void *)_Unwind_SetGR },
+     { "_Unwind_SetIP",          (void *)_Unwind_SetIP },
++    { "__ctype_b_loc",          (void *)lx_ctype_b_loc },
+     { "__ctype_get_mb_cur_max", (void *)lx_ctype_get_mb_cur_max },
+     { "__ctype_tolower_loc",    (void *)lx_ctype_tolower_loc },
+     { "__ctype_toupper_loc",    (void *)lx_ctype_toupper_loc },
+     { "__cxa_atexit",           (void *)lx_cxa_atexit },
+     { "__cxa_finalize",         (void *)lx_cxa_finalize },
+     { "__errno_location",       (void *)lso_errno_location },
++    { "__fgets_chk",            (void *)lx_fgets_chk },
+     { "__fxstat64",             (void *)lx_fxstat64 },
+     { "__gmon_start__",         NULL },
+     { "__isoc99_sscanf",        (void *)lx_isoc99_sscanf },
+     { "__isoc99_vsscanf",       (void *)lx_isoc99_vsscanf },
++    { "__libc_calloc",          (void *)calloc },
++    { "__libc_free",            (void *)free },
++    { "__libc_malloc",          (void *)malloc },
++    { "__libc_memalign",        (void *)lx_memalign },
++    { "__libc_realloc",         (void *)realloc },
+     { "__libc_stack_end",       &lx_libc_stack_end },
++    { "__longjmp_chk",          (void *)lx_longjmp_chk },
+     { "__lxstat64",             (void *)lx_lxstat64 },
+     { "__mbrlen",               (void *)lx_mbrlen },
+     { "__memcpy_chk",           (void *)lx_memcpy_chk },
++    { "__memset_chk",           (void *)lx_memset_chk },
++    { "__open64_2",             (void *)lx_open64_2 },
+     { "__register_atfork",      (void *)lx_register_atfork },
+     { "__sched_cpucount",       (void *)lx_sched_cpucount },
+     { "__stack_chk_fail",       (void *)lx_stack_chk_fail },
+@@ -690,6 +836,8 @@
+     { "__strncat_chk",          (void *)lx_strncat_chk },
+     { "__tls_get_addr",         (void *)lso_tls_get_addr },
+     { "__udivti3", (void *)__udivti3 },
++    { "__vasprintf_chk",        (void *)lx_vasprintf_chk },
++    { "__vfprintf_chk",         (void *)lx_vfprintf_chk },
+     { "__vsnprintf_chk",        (void *)lx_vsnprintf_chk },
+     { "__xstat64",              (void *)lx_xstat64 },
+     { "_exit", (void *)_exit },
+@@ -704,6 +852,7 @@
+     { "clock_gettime",          (void *)lx_clock_gettime },
+     { "close",                  (void *)lx_close },
+     { "creat64",                (void *)lx_creat64 },
++    { "dl_iterate_phdr",        (void *)lx_iterate_phdr },
+     { "dlclose",                (void *)lx_dlclose },
+     { "dlerror",                (void *)lx_dlerror },
+     { "dlopen",                 (void *)lx_dlopen },
+@@ -711,6 +860,7 @@
+     { "exp",                    (void *)exp },
+     { "fclose",                 (void *)fclose },
+     { "fcntl", (void *)lx_fcntl },
++    { "fcntl64",                (void *)lx_fcntl },
+     { "fflush",                 (void *)fflush },
+     { "fgets",                  (void *)fgets },
+     { "floor",                  (void *)floor },
+@@ -739,6 +889,7 @@
+     { "longjmp",                (void *)longjmp },
+     { "lseek64",                (void *)lx_lseek64 },
+     { "madvise",                (void *)lx_madvise },
++    { "mbrlen",                 (void *)lx_mbrlen },
+     { "mbrtowc",                (void *)lx_mbrtowc },
+     { "mbsnrtowcs",             (void *)lx_mbsnrtowcs },
+     { "mbsrtowcs",              (void *)lx_mbsrtowcs },
+@@ -831,6 +982,7 @@
+     { "strerror_r",             (void *)lx_strerror_r },
+     { "strftime_l",             (void *)lx_strftime_l },
+     { "strlen",                 (void *)strlen },
++    { "strncmp",                (void *)strncmp },
+     { "strncpy",                (void *)strncpy },
+     { "strrchr",                (void *)strrchr },
+     { "strstr",                 (void *)strstr },
