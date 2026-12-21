@@ -70,3 +70,34 @@ ready to copy. No package scripts run. The hash identifies the inspected
   cat WidevineCdm/manifest.json
 )
 ```
+
+## Check the resident Chromium preview
+
+The [preview launcher](NATIVE-LINK.md#interactive-preview) sets the CEF
+resource root to `BROWSE:CEF`. Its user-supplied files go in these locations.
+
+```text
+BROWSE:CEF/WidevineCdm/manifest.json
+BROWSE:CEF/WidevineCdm/_platform_specific/linux_arm64/libwidevinecdm.so
+```
+
+With a working TCP stack and loopback interface, run the following commands
+from the AROS Shell. Repeat after restarting the resident host whenever
+the installation changes.
+
+```text
+Run >NIL: <NIL: BROWSE:ServeMedia
+Execute BROWSE:StartChromium http://127.0.0.1:19858/
+```
+
+ServeMedia responds once on guest loopback and exits. Run it again for
+each refresh. The embedded page calls the browser's media APIs locally.
+No account, license request or external media is involved.
+
+Check that the page reports a secure context and finishes with
+`Probe = done`. The MSE entries give the result of `isTypeSupported`
+for each container and codec. The EME rows request a key system and try
+to create MediaKeys. Record the results for both Clear Key and Widevine.
+A rejected configuration can also indicate a missing decoder. Compare
+against the MSE rows before attributing a failure to the CDM. Creating
+MediaKeys alone cannot establish that a streaming title plays.

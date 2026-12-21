@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 John Knipper -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Chromium media capabilities</title>
+<style>
+  body { background: #102334; color: white; font: 16px/1.2 sans-serif; }
+  p { margin: 4px; }
+</style>
+<body>
+<h2>Media capabilities</h2>
+<script>
+function report(label, value) {
+  const row = document.createElement("p");
+  row.textContent = label + " = " + value;
+  document.body.append(row);
+  console.log("MEDIA " + row.textContent);
+}
+async function check() {
+  report("Secure context", isSecureContext);
+  const formats = [
+    ["VP9", "webm", 'video/webm; codecs="vp9"'],
+    ["AVC", "cenc", 'video/mp4; codecs="avc1.42E01E"'],
+    ["AV1 WebM", "webm", 'video/webm; codecs="av01.0.04M.08"'],
+    ["AV1 MP4", "cenc", 'video/mp4; codecs="av01.0.04M.08"']
+  ];
+  for (const [label, , contentType] of formats) {
+    report("MSE " + label, !!window.MediaSource && MediaSource.isTypeSupported(contentType));
+  }
+  for (const [label, mime] of [["AAC", 'audio/mp4; codecs="mp4a.40.2"'],
+                                ["Opus", 'audio/webm; codecs="opus"']]) {
+    report("MSE " + label, !!window.MediaSource && MediaSource.isTypeSupported(mime));
+  }
+  report("EME API", typeof navigator.requestMediaKeySystemAccess);
+  if (!navigator.requestMediaKeySystemAccess) return;
+  for (const keySystem of ["org.w3.clearkey", "com.widevine.alpha"]) {
+    for (const [label, init, contentType] of formats) {
+      const prefix = keySystem + " " + label;
+      try {
+        const access = await navigator.requestMediaKeySystemAccess(keySystem, [{
+          initDataTypes: [init], videoCapabilities: [{contentType}]
+        }]);
+        await access.createMediaKeys();
+        report(prefix, "MediaKeys created");
+      } catch (e) {
+        report(prefix, e.name);
+      }
+    }
+  }
+}
+check().then(() => report("Probe", "done"), e => report("Probe failed", e.message));
+</script>
+</body>
+</html>
