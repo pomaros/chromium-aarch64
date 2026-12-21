@@ -69,7 +69,8 @@ compares the sole CSPSource member explicitly to avoid a Clang 20 crash
 on the out-of-line defaulted equality operator.
 The WebXR overlay defines the XRRigidTransform destructor in its .cc file,
 where gfx::Transform is complete when libc++ instantiates the deleter.
-Autofill and service workers spell out their optional fallback types.
+Autofill, service workers and the profile network service spell out their
+optional fallback types for the SDK's libc++.
 WebID reads the nested federation entity through a const pointer while
 the page owns it. This avoids cloning the entire metadata tree, which
 would instantiate Mojo cloning for libc++ vector<bool> proxy references.
@@ -80,6 +81,8 @@ and `ui/webui/resources`, and the D3 and Polymer bundles referenced in
 generated WebUI GRIT parts. Follow component GRIT references outside the
 resources directory too, including `components/local_state` and the HTML,
 scripts, models and styles in `components/dom_distiller/core`.
+Keep the `.hxx` headers under `third_party/hunspell/src/hunspell` with the
+spell checker sources.
 Include the bundled scripts from `third_party/readability/modded_src`
 and audio files in `components/neterror/resources/sounds`. Ninja discovers
 some of these inputs only after the first successful resource generation.
