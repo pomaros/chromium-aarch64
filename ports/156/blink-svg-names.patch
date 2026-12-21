@@ -1,0 +1,32 @@
+--- a/third_party/blink/renderer/core/svg/svg_element.cc
++++ b/third_party/blink/renderer/core/svg/svg_element.cc
+@@ -326,7 +326,16 @@
+     property_name_to_id_map = new HashMap<StringImpl*, CSSPropertyID>;
+     // This is a list of all base CSS and SVG CSS properties which are exposed
+     // as SVG XML attributes
++#if defined(__AROS__) && defined(__aarch64__)
++    // Force runtime resolution of exported references on Clang 20.
++    struct Attribute {
++      Attribute(const QualifiedName* name) : value(name) {}
++      const QualifiedName* value;
++    };
++    const auto attr_names = std::to_array<Attribute>({
++#else
+     const auto attr_names = std::to_array<const QualifiedName*>({
++#endif
+         &svg_names::kAlignmentBaselineAttr,
+         &svg_names::kBaselineShiftAttr,
+         &svg_names::kBufferedRenderingAttr,
+@@ -386,7 +395,12 @@
+         &svg_names::kWordSpacingAttr,
+         &svg_names::kWritingModeAttr,
+     });
++#if defined(__AROS__) && defined(__aarch64__)
++    for (const auto& entry : attr_names) {
++      const auto* qname = entry.value;
++#else
+     for (const auto* qname : attr_names) {
++#endif
+       CSSPropertyID property_id =
+           CssPropertyID(execution_context, qname->LocalName());
+       DCHECK_GT(property_id, CSSPropertyID::kInvalid);

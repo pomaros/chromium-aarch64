@@ -1,0 +1,71 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 John Knipper -->
+<html lang="en">
+<meta charset="utf-8">
+<title>AROS browser playback check</title>
+<style>
+  body { background: #152431; color: white; font: 20px sans-serif; }
+  video { display: block; width: 640px; height: 360px; }
+</style>
+<body>
+<video muted autoplay playsinline></video>
+<p><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+  <circle cx="10" cy="10" r="8" fill="#6bd8b1"/>
+</svg> <span id="progress">Opening the media source…</span></p>
+<canvas width="720" height="48"></canvas>
+<script>
+const video = document.querySelector("video");
+const progress = document.querySelector("#progress");
+function record(event) {
+  const {totalVideoFrames, droppedVideoFrames} = video.getVideoPlaybackQuality();
+  const data = new URLSearchParams({
+    event, time: video.currentTime, frames: totalVideoFrames, dropped: droppedVideoFrames
+  });
+  progress.textContent = event + " · " + totalVideoFrames + " frames";
+  fetch("log?" + data, {cache: "no-store"}).catch(() => {});
+}
+window.addEventListener("error", e => record("script-error-" + e.message));
+video.addEventListener("error", () => record("video-error-" + video.error.message));
+for (const name of ["loadedmetadata", "playing", "waiting", "ended"]) {
+  video.addEventListener(name, () => record(name));
+}
+if ("requestVideoFrameCallback" in video) {
+  video.requestVideoFrameCallback((time, meta) =>
+    record("presented-" + meta.width + "x" + meta.height));
+}
+const context = document.querySelector("canvas").getContext("2d");
+if (context) {
+  context.font = "24px sans-serif";
+  context.fillStyle = "white";
+  const label = "Canvas text • AROS Chromium";
+  context.fillText(label, 0, 30);
+  record("text-width-" + Math.round(context.measureText(label).width));
+}
+const mime = 'video/webm; codecs="vp9"';
+if (!window.MediaSource || !MediaSource.isTypeSupported(mime)) {
+  record("unsupported");
+} else {
+  const source = new MediaSource();
+  source.addEventListener("sourceopen", async () => {
+    try {
+      const buffer = source.addSourceBuffer(mime);
+      buffer.addEventListener("error", () => record("source-error"));
+      buffer.addEventListener("updateend", () => {
+        if (source.readyState === "open" && !video.error) {
+          source.endOfStream();
+          video.play().catch(e => record("play-error-" + e.message));
+        }
+      }, {once: true});
+      const response = await fetch("video.webm");
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      buffer.appendBuffer(await response.arrayBuffer());
+    } catch (e) {
+      record("media-error-" + e.message);
+    }
+  }, {once: true});
+  video.src = URL.createObjectURL(source);
+}
+</script>
+</body>
+</html>

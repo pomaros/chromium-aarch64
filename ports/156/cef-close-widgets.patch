@@ -1,0 +1,24 @@
+--- a/libcef/browser/main_runner.cc
++++ b/libcef/browser/main_runner.cc
+@@ -6,6 +6,9 @@
+ #include "cef/libcef/browser/main_runner.h"
+ 
+ #include "base/base_switches.h"
++#if BUILDFLAG(IS_AROS)
++#include "ui/views/widget/widget.h"
++#endif
+ #include "base/check.h"
+ #include "base/command_line.h"
+ #include "base/debug/debugger.h"
+@@ -474,6 +477,11 @@
+   if (initialized_) {
+     CEF_REQUIRE_UIT();
+ 
++#if BUILDFLAG(IS_AROS)
++    // The single-process CEF runner owns platform widgets even after
++    // OnBeforeClose. Close them before draining UI and IO tasks.
++    views::Widget::CloseAllWidgets();
++#endif
+     // Execute all pending tasks now before proceeding with shutdown. Otherwise,
+     // objects bound to tasks and released at the end of shutdown via
+     // BrowserTaskExecutor::Shutdown may attempt to access other objects that

@@ -1,0 +1,50 @@
+--- a/src/ports/SkFontMgr_custom_directory.cpp
++++ b/src/ports/SkFontMgr_custom_directory.cpp
+@@ -6,6 +6,10 @@
+  */
+ 
+ #include "include/core/SkFontScanner.h"
++#if defined(__AROS__) && defined(__aarch64__)
++#include "include/core/SkData.h"
++#include "src/core/SkFontDescriptor.h"
++#endif
+ #include "include/core/SkRefCnt.h"
+ #include "include/core/SkStream.h"
+ #include "include/ports/SkFontMgr_directory.h"
+@@ -66,6 +70,18 @@
+                 continue;
+             }
+ 
++#if defined(__AROS__) && defined(__aarch64__)
++            // A renderer task may not be able to reopen the scanner's DOS path.
++            // Share immutable font bytes across faces, each with its own cursor.
++            if (!stream->rewind()) {
++                continue;
++            }
++            auto bytes = SkData::MakeFromStream(stream.get(), stream->getLength());
++            if (!bytes) {
++                continue;
++            }
++            stream = std::make_unique<SkMemoryStream>(std::move(bytes));
++#endif
+             for (int faceIndex = 0; faceIndex < numFaces; ++faceIndex) {
+                 int numInstances;
+                 if (!scanner->scanFace(stream.get(), faceIndex, &numInstances)) {
+@@ -93,9 +109,17 @@
+                         addTo = new SkFontStyleSet_Custom(realname);
+                         families->push_back().reset(addTo);
+                     }
++#if defined(__AROS__) && defined(__aarch64__)
++                    auto data = std::make_unique<SkFontData>(
++                            stream->duplicate(), (instanceIndex << 16) + faceIndex,
++                            0, nullptr, 0, nullptr, 0);
++                    addTo->appendTypeface(sk_make_sp<SkTypeface_FreeTypeStream>(
++                            std::move(data), realname, style, isFixedPitch));
++#else
+                     addTo->appendTypeface(sk_make_sp<SkTypeface_File>(
+                             style, isFixedPitch, true, realname, filename.c_str(),
+                             (instanceIndex << 16) + faceIndex));
++#endif
+                 }
+             }
+         }

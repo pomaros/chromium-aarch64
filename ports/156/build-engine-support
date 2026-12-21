@@ -65,4 +65,14 @@ build_unit "$port/probes/LoadCheck.c" -o LoadCheck
 build_unit "$top/v8/test_v8_symbol.c" -lv8 -ldebug -o V8Symbol
 build_unit "$top/v8/test_v8_real.c" -lv8 -o V8Real
 build_unit "$port/probes/EngineTime.c" -lv8 -o EngineTime
-shasum -a 256 cef.library vulkan.library CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256
+clients=(CEFHost CEFSubprocess CEFHostProbe Chromium)
+for client in "${clients[@]}"; do
+    dir=CEFHost
+    if [[ "$client" == Chromium ]]; then
+        dir=Chromium
+    fi
+    build_unit "${headers[@]}" -DCEF_API_VERSION=15600 -I"$work/src/cef" -I"$out/gen/cef" \
+        -I"$work/src" "$work/aros-web/tools/$dir/$client.c" libcef.a -lv8 -lvulkan \
+        -lcybergraphics -lgraphics -lintuition -ldebug -o "$client"
+done
+shasum -a 256 "${clients[@]}" cef.library vulkan.library CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256

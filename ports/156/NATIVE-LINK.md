@@ -72,6 +72,67 @@ Require the painted-and-closed marker and inspect the frame before claiming
 a rendering pass. GPU acceleration, hardware boot, network access and
 [Widevine playback](WIDEVINE.md) each need independent tests.
 
+## Interactive preview
+
+Run the following command at the workspace root after the links above.
+The destination must be new. It includes the native Chromium client, CEFHost,
+the engine, resources, launch scripts and a SHA-256 manifest. The standalone
+Chrome binary has a separate entry point and is unnecessary for this test.
+
+```sh
+"$PORT/stage-cef-preview" "$build/support" "$build/engine/cef-blink.library" \
+    "$build/v8/v8.library" "$build/preview"
+(cd "$build/preview" && shasum -c preview.sha256)
+```
+
+Use a fresh AROS guest with the matching libraries, TrueType fonts and a
+working TCP stack. Copy the preview directory to a writable volume. Assign
+BROWSE: to that directory. Check the guest date and time before using HTTPS.
+
+```text
+Assign BROWSE: DATA:ChromiumPreview
+Assign LIBS: BROWSE: ADD
+Execute BROWSE:StartChromium https://example.com/
+```
+
+The launcher uses a single-process CEF host, software rendering and a
+temporary profile in RAM:ChromiumPreview. The ARM64 build uses V8's interpreter
+by default. Close the windows and run `BROWSE:CEFHostProbe stop` before
+replacing the engine. Check the serial log for complete shutdown.
+
+### Video regression test
+
+Serve only the test files on the host. This generates a silent four-second
+VP9 test clip at 24 frames per second. Install FFmpeg on the host for clip
+generation. The guest uses its own decoder.
+
+```sh
+site=$(mktemp -d)
+cp "$PORT/probes/playback.html" "$site/"
+touch "$site/log"
+ffmpeg -v error -f lavfi -i testsrc2=size=480x270:rate=24 -t 4 -an \
+    -c:v libvpx-vp9 -pix_fmt yuv420p -g 24 "$site/video.webm"
+python3 -u -m http.server 19857 --bind 127.0.0.1 --directory "$site"
+```
+
+With QEMU user networking, run the launcher against the host loopback
+gateway in the guest.
+
+```text
+Execute BROWSE:StartChromium http://10.0.2.2:19857/playback.html
+```
+
+Check the HTTP log for a positive `text-width`, a `presented-480x270`
+callback and `ended` near four seconds with 96 frames. Record the dropped
+count separately. The window should show the video, a green SVG circle,
+the frame count and canvas text. Keep the screenshot, serial log, module
+hashes and VM verdict together. For the off-screen client, also require
+`CEF teardown returned` after the painted-and-closed marker.
+
+The HTTP test exercises Media Source Extensions. Encrypted playback requires
+a separate test on a secure origin with a compatible [CDM](WIDEVINE.md).
+The preview contains no CDM.
+
 ## Timing in the guest
 
 In a fresh VM with the same stack and LIBS: setup, run the timing probe

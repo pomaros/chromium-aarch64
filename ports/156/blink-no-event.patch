@@ -1,0 +1,28 @@
+--- a/third_party/blink/renderer/core/html/html_element.cc
++++ b/third_party/blink/renderer/core/html/html_element.cc
+@@ -30,6 +30,9 @@
+ #include "base/containers/adapters.h"
+ #include "base/containers/enum_set.h"
+ #include "base/feature_list.h"
++#if defined(__AROS__) && defined(__aarch64__)
++#include "base/no_destructor.h"
++#endif
+ #include "base/system/sys_info.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/features.h"
+@@ -477,7 +480,15 @@
+ // static
+ const AttributeTriggers* HTMLElement::TriggersForAttributeName(
+     const QualifiedName& attr_name) {
++#if defined(__AROS__) && defined(__aarch64__)
++  // A local reference to g_null_atom binds to the reference slot with
++  // Clang 20 in C++23 mode. That makes ordinary attributes look like
++  // event handlers. Give the table its own permanent null atom.
++  static const base::NoDestructor<AtomicString> null_event;
++  const AtomicString& kNoEvent = *null_event;
++#else
+   const AtomicString& kNoEvent = g_null_atom;
++#endif
+   static const auto attribute_triggers = std::to_array<AttributeTriggers>({
+       {html_names::kDirAttr, kNoWebFeature, kNoEvent,
+        &HTMLElement::OnDirAttrChanged},

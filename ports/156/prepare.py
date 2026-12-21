@@ -132,8 +132,12 @@ def main():
                   "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch",
                   "widevine-arm64.patch", "standalone-profiler.patch",
                   "ozone-shortcuts.patch", "pa-window.patch",
-                  "blink-tag-factory.patch", "blink-attribute-triggers.patch"):
+                  "blink-tag-factory.patch", "blink-attribute-triggers.patch",
+                  "blink-no-event.patch", "blink-canvas-atom.patch",
+                  "blink-animation-atoms.patch", "blink-svg-names.patch",
+                  "gin-aros-jitless.patch"):
         overlay(src, patch, a.check)
+    overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
     overlay(dawn, "dawn-generator-paths.patch", a.check)
@@ -149,9 +153,11 @@ def main():
             "69ed57deaf63fb3c5c789795c557a7f3c38dd8ddc637a7ced5a630871967e24d",
             "Unexpected ARM64 aros-web patch")
     overlay(work / "aros-web", web_patch, a.check)
+    overlay(work / "aros-web", "cef-host-omnibox.patch", a.check)
     overlay(src / "cef", "cef-api.patch", a.check)
     overlay(src / "cef", "cef-standalone.patch", a.check)
     overlay(src / "cef", "cef-standalone-prefs.patch", a.check)
+    overlay(src / "cef", "cef-close-widgets.patch", a.check)
     rust = work / "rust-arm64"
     if not rust.exists() and not a.check:
         shutil.copytree(upstream / "rust", rust)

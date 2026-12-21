@@ -1,0 +1,29 @@
+--- a/third_party/blink/renderer/core/animation/animation.cc
++++ b/third_party/blink/renderer/core/animation/animation.cc
+@@ -3359,7 +3359,7 @@
+ }
+ 
+ void Animation::QueueFinishedEvent() {
+-  const AtomicString& event_type = event_type_names::kFinish;
++  const AtomicString event_type = event_type_names::kFinish;
+   if (GetExecutionContext() && HasEventListeners(event_type)) {
+     pending_finished_event_ = MakeGarbageCollected<AnimationPlaybackEvent>(
+         event_type, currentTime(), ConvertTimeToCSSNumberish(TimelineTime()));
+@@ -3434,7 +3434,7 @@
+         finished_promise_->Reset();
+     }
+ 
+-    const AtomicString& event_type = event_type_names::kCancel;
++    const AtomicString event_type = event_type_names::kCancel;
+     if (GetExecutionContext() && HasEventListeners(event_type)) {
+       pending_cancelled_event_ = MakeGarbageCollected<AnimationPlaybackEvent>(
+           event_type, nullptr, ConvertTimeToCSSNumberish(TimelineTime()));
+@@ -3828,7 +3828,7 @@
+   // procedure to convert timeline time to origin-relative time to the current
+   // time of the timeline with which animation is associated.
+   replace_state_ = V8ReplaceState::Enum::kRemoved;
+-  const AtomicString& event_type = event_type_names::kRemove;
++  const AtomicString event_type = event_type_names::kRemove;
+   if (GetExecutionContext() && HasEventListeners(event_type)) {
+     pending_remove_event_ = MakeGarbageCollected<AnimationPlaybackEvent>(
+         event_type, currentTime(), ConvertTimeToCSSNumberish(TimelineTime()));

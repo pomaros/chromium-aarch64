@@ -1,0 +1,14 @@
+--- a/tools/CEFHost/CEFHost.c
++++ b/tools/CEFHost/CEFHost.c
+@@ -279,6 +279,11 @@
+         strcat(platform_switch, platform);
+         args[main_args.argc++] = platform_switch;
+     }
++#if defined(__aarch64__)
++    /* Use the native popup while the optional WebUI popup fails to load. */
++    args[main_args.argc++] =
++        "--disable-features=WebUIOmniboxAimPopup,WebUIOmniboxPopup,WebUIOmniboxFullPopup";
++#endif
+     /* Let Ozone select from the native device capabilities by default. */
+     if (software_rendering || !native_vulkan_available()) {
+         args[main_args.argc++] = "--disable-gpu";
