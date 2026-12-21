@@ -54,3 +54,22 @@ index 6c1716476..3c7f41ef2 100644
    if (!federation) {
      return std::nullopt;
    }
+diff --git a/chrome/browser/ui/autofill/autofill_popup_controller_impl.cc b/chrome/browser/ui/autofill/autofill_popup_controller_impl.cc
+index 26cc3ff2d..ac6b5a55a 100644
+--- a/chrome/browser/ui/autofill/autofill_popup_controller_impl.cc
++++ b/chrome/browser/ui/autofill/autofill_popup_controller_impl.cc
+@@ -582,12 +582,12 @@ AutofillPopupControllerImpl::GetPopupMetadata() const {
+   const int popup_level = GetPopupLevel();
+   std::vector<size_t> multi_row_index(popup_level, 0);
+   base::WeakPtr<AutofillPopupControllerImpl> controller =
+-      parent_controller_.value_or({});
++      parent_controller_.value_or(nullptr);
+   for (int i = popup_level - 1; i >= 0 && controller && controller->view_;
+        --i) {
+     multi_row_index[i] =
+         controller->view_->GetIndexOfSubPopupAnchorSuggestion().value_or(0);
+-    controller = controller->parent_controller_.value_or({});
++    controller = controller->parent_controller_.value_or(nullptr);
+   }
+   return {.multi_index = std::move(multi_row_index)};
+ }
