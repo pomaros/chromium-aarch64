@@ -1,0 +1,68 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 John Knipper
+# Build the AROS CEF facade, the matching test clients and the Vulkan loader.
+set -euo pipefail
+: "${CORE:?}" "${SDK:?}" "${LLVM:?}" "${TOOLS:?}"
+work=$PWD
+port=$(cd "$(dirname "$0")" && pwd)
+top=$work/aros-web/libs
+out=$work/src/out/chrome-arm64
+mkdir "${1:?new output directory}"
+cd "$1"
+rev=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["core_revision"])' "$SDK/../COMPOSED-BUILD.json")
+git -C "$CORE" archive --output="$PWD/vulkan.tar" "$rev" workbench/libs/vulkan
+tar -xf vulkan.tar
+build_unit() {
+    "$LLVM/bin/clang" --target=aarch64-unknown-aros --sysroot="$SDK" -B"$TOOLS" \
+        -O2 -mcmodel=large -fno-pic -fno-pie "$@"
+}
+for mod in cef-blink cef vulkan; do
+    source_dir="$top/$mod"
+    actions=(writefiles writelibdefs writeincludes)
+    if [[ "$mod" == vulkan ]]; then
+        source_dir="$PWD/workbench/libs/vulkan"
+        actions=(writefiles writelibdefs)
+    fi
+    mkdir -p "$mod"/include/{proto,defines,inline,clib,pragmas}
+    for action in "${actions[@]}"; do
+        "$TOOLS/genmodule" -c "$source_dir/$mod.conf" -d "$mod/include" \
+            -l "$mod/include" "$action" "$mod" library
+    done
+    if [[ "$mod" != cef-blink ]]; then
+        for file in start end; do
+            build_unit -I"$mod/include" -I"$source_dir" -I"$source_dir/include" \
+                -c "$mod/include/${mod}_$file.c" -o "$mod/${mod}_$file.o"
+        done
+    fi
+    if [[ "$mod" != vulkan ]]; then
+        for file in autoinit regcall_stubs getlibbase; do
+            build_unit -I"$mod/include" -I"$source_dir/include" \
+                -c "$mod/include/${mod}_$file.c" -o "$mod/$file.o"
+        done
+        "$LLVM/bin/llvm-ar" rcs "lib$mod.a" "$mod"/{autoinit,regcall_stubs,getlibbase}.o
+    fi
+done
+for file in init instance device wsi flip tramp; do
+    build_unit -fno-strict-aliasing -DLC_LIBDEFS_FILE=\"vulkan_libdefs.h\" \
+        -Ivulkan/include -iquote "$PWD/workbench/libs/vulkan" \
+        -c "workbench/libs/vulkan/vulkan_$file.c" -o "vulkan/vulkan_$file.o"
+done
+build_unit -nostartfiles -static -o vulkan.library vulkan/vulkan_start.o \
+    vulkan/vulkan_{init,instance,device,wsi,flip,tramp}.o -lsurfacetrack vulkan/vulkan_end.o
+headers=(-Icef/include -Icef-blink/include -I"$top/cef/include" -I"$top/cef-blink/include" -I"$top/cef")
+for file in cef_bridge cef_host_transport; do
+    build_unit "${headers[@]}" -DLC_LIBDEFS_FILE=\"cef_libdefs.h\" \
+        -c "$top/cef/$file.c" -o "cef/$file.o"
+done
+build_unit -nostartfiles -Wl,--no-relax cef/cef_start.o cef/cef_bridge.o \
+    cef/cef_host_transport.o libcef-blink.a -ldebug cef/cef_end.o -o cef.library
+build_unit "${headers[@]}" -DCEF_API_VERSION=15600 -I"$work/src/cef" -I"$out/gen/cef" \
+    -I"$work/src" "$top/cef/test_cef_browser.c" libcef.a -lv8 -lcybergraphics \
+    -lgraphics -lintuition -ldebug -o CefBrowser
+build_unit "${headers[@]}" "$port/probes/CefVersion.c" -o CefVersion
+build_unit "$port/probes/LoadCheck.c" -o LoadCheck
+build_unit "$top/v8/test_v8_symbol.c" -lv8 -ldebug -o V8Symbol
+build_unit "$top/v8/test_v8_real.c" -lv8 -o V8Real
+build_unit "$port/probes/EngineTime.c" -lv8 -o EngineTime
+shasum -a 256 cef.library vulkan.library CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256
