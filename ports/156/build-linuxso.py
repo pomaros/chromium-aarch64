@@ -42,7 +42,7 @@ def prepare(queue, work):
     for path in expected:
         verify(path, hashes[path.relative_to(work).as_posix()])
     print(f"Verified {len(expected)} upstream LinuxSO files", flush=True)
-    for patch in ("probe", "clang", "llvm", "wx", "dos", "glibc-data", "glibc-calls", "relr"):
+    for patch in ("probe", "clang", "llvm", "wx", "dos", "glibc-data", "glibc-calls", "relr", "random"):
         run("git", "apply", HERE / f"linuxso-{patch}.patch", cwd=work)
     return src
 
@@ -90,7 +90,7 @@ def main():
     so = [*linux, "--target=aarch64-linux-gnu", "-shared", "-fPIC", "-fno-stack-protector"]
     for path in ("raw.S", "tls-only.c", "missing.c"):
         run(*so, "-Wl,--hash-style=gnu", src / "tests" / path, "-o", out / (Path(path).stem + ".so"))
-    for name in ("glibc-data", "glibc-calls"):
+    for name in ("glibc-data", "glibc-calls", "random"):
         run(*linux, "--target=aarch64-linux-gnu", "-shared", "-fPIC",
             "-fstack-protector-all", "-fno-builtin", "-Wl,--hash-style=gnu",
             HERE / f"probes/linuxso-{name}.c", "-o", out / f"{name}.so")

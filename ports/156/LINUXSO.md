@@ -109,10 +109,19 @@ Run `Probe VMWORK0:relr.so` to check a Linux library linked with
 The probe verifies 160 pointers during initialization and reports successful
 finalization on unload.
 
+Run `Probe VMWORK0:random.so` to check two 513-byte reads, descriptor
+duplication, close-on-exec flags and rejection of a closed descriptor.
+LinuxSO handles up to 16 simultaneous read-only random-device descriptors
+in its own namespace. Each read calls the same host entropy function as
+the Linux getrandom syscall. Guest descriptor numbers are private to the
+shim and must never be passed to a native fd_set or native POSIX calls.
+This interface covers read, close, fstat and the tested fcntl operations.
+It does not support polling the random device.
+
 Repeat the GNU hash, SysV hash, concurrent load, first-use TLS and both
-rejection cases above. Check each result in the transcript. Require seven
+rejection cases above. Check each result in the transcript. Require eight
 probe passes, two concurrency passes and two expected rejections with no
-failures. All eleven commands passed.
+failures. All twelve commands passed.
 Two clean builds with the optional glibc tests produced identical
 liblinuxso.a archives with SHA-256
-`2c88acfa265ff4a0f86b204057b467a8fc6efc80826915ed3720e5f841d6f207`.
+`2f3c6c9cd33337d5118e7ce1100bcf183aebcb430e6a97a3e21d1ac4088cb2e7`.
