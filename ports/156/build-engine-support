@@ -69,7 +69,8 @@ build_unit "$port/probes/LoadCheck.c" -o LoadCheck
 build_unit "$top/v8/test_v8_symbol.c" -lv8 -ldebug -o V8Symbol
 build_unit "$top/v8/test_v8_real.c" -lv8 -o V8Real
 build_unit "$port/probes/EngineTime.c" -lv8 -o EngineTime
-python3 - "$port/probes/media.html" <<'PY'
+build_probe_server() {
+    python3 - "$port/probes/$1.html" <<'PY'
 from pathlib import Path
 import json
 import sys
@@ -79,7 +80,10 @@ headers = ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
 Path("media-page.h").write_text("static const char reply[] = " +
                                 json.dumps(headers + page.decode("ascii")) + ";\n")
 PY
-build_unit -I. "$port/probes/ServeMedia.c" -o ServeMedia
+    build_unit -I. "$port/probes/ServeMedia.c" -o "$2"
+}
+build_probe_server cenc ServeCenc
+build_probe_server media ServeMedia
 clients=(CEFHost CEFSubprocess CEFHostProbe Chromium)
 for client in "${clients[@]}"; do
     dir=CEFHost
@@ -90,4 +94,4 @@ for client in "${clients[@]}"; do
         -I"$work/src" "$work/aros-web/tools/$dir/$client.c" libcef.a -lv8 -lvulkan \
         -lcybergraphics -lgraphics -lintuition -ldebug -o "$client"
 done
-shasum -a 256 "${clients[@]}" cef.library vulkan.library ServeMedia CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256
+shasum -a 256 "${clients[@]}" cef.library vulkan.library ServeMedia ServeCenc CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256

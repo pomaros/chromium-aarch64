@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 John Knipper -->
+<html lang="en">
+<title>AROS CENC capability check</title>
+<meta charset="utf-8">
+<body style="background:#152431;color:white;font:22px sans-serif">
+<h2>Chromium 156 / AROS ARM64</h2>
+<video muted></video>
+<script>
+function report(msg) {
+  console.log("MEDIA " + msg);
+  document.body.appendChild(document.createElement("p")).textContent = msg;
+}
+async function test() {
+  const video = document.querySelector("video");
+  const config = {
+    initDataTypes:["cenc"],
+    sessionTypes:["temporary"],
+    videoCapabilities:[{contentType:'video/mp4; codecs="avc1.42C01E"'}],
+    audioCapabilities:[{contentType:'audio/mp4; codecs="mp4a.40.2"'}]
+  };
+  const access = await navigator.requestMediaKeySystemAccess("com.widevine.alpha",[config]);
+  report("AVC + AAC CENC = accepted");
+  const keys = await access.createMediaKeys();
+  await video.setMediaKeys(keys);
+  report("video.setMediaKeys = attached");
+  const session = keys.createSession("temporary");
+  report("temporary MediaKeySession = " + session.constructor.name);
+  await video.setMediaKeys(null);
+  report("video.setMediaKeys = detached");
+  report("Probe = done");
+}
+test().catch(error => report("failure " + error.name + " " + error.message));
+</script>
+</body>
+</html>

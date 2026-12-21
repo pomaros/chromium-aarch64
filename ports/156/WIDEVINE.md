@@ -104,3 +104,30 @@ configuration but could not initialize the keys. Record the results for both Cle
 A rejected configuration can also indicate a missing decoder. Compare
 against the MSE rows before attributing a failure to the CDM. Creating
 MediaKeys alone cannot establish that a streaming title plays.
+
+## Check combined audio and video
+
+Use the [media profile](README.md#optional-avc-and-aac-build) with the
+user-installed ARM64 CDM. Run this one-shot server after the previous
+server has exited. Both use guest loopback port 19858.
+
+```text
+Run >NIL: <NIL: BROWSE:ServeCenc
+Execute BROWSE:StartChromium http://127.0.0.1:19858/
+```
+
+The check requests CENC with AVC baseline and AAC-LC together. It attaches
+MediaKeys to a video element, creates a temporary MediaKeySession and
+detaches the keys. Look for all four results and the final completion
+marker. It does not generate a license request, play a protected sample
+or access a streaming account.
+
+The December 21 AROS AArch64 QEMU run used two virtual CPUs, 4 GiB,
+software rendering and the unmodified Linux ARM64 package described above.
+The media page created Widevine MediaKeys for VP8, VP9 profile 0 and AVC.
+AV1 was unavailable. The combined check also passed. Separately, a muted
+four-second AVC/AAC clip played through MSE at 480 × 270 with 96 frames
+and zero reported drops. These results leave audio output, service
+authorization, encrypted playback and the physical M1 unverified.
+The RAM profile logged cache and LevelDB errors, so session persistence
+also needs a separate check.
