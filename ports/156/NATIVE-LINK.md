@@ -186,13 +186,37 @@ in both `.padded` and `.nv12` form. The former uses 64-byte pitch alignment
 and 16-row luma alignment. The latter is the tight reference. The same
 test runs on AROS with a volume such as `VMWORK0:` as its argument.
 
-For the Chromium 156 API check, use the existing compilation command for
-`obj/media/base/base/video_frame.o` from `ninja -t commands -s` in the
-prepared Chrome output tree. Substitute the absolute adapter source and
-redirect both `-o` and `-MF` to fresh files outside that tree. A relocatable
-link with the original object resolves the VideoFrame methods. The copy
-tests exercise the plane transfer only. The wrapper still needs a decoder
-factory and an in-browser lifecycle test before it can serve playback.
+To exercise Chromium 156's own VideoFrame allocation and lifetime, run
+this from the prepared workspace root with the environment above, the
+chrome profile and a fresh destination.
+
+```sh
+python3 -B "$PORT/build-nv12-frame.py" "$PWD/nv12-check"
+```
+
+This queries Ninja for the media flags and compiles only the adapter and
+probe. It reuses the CEF thin archive, including the original VideoFrame
+object. Keep `receipt.json` with the executable. Place `NV12Roundtrip` and
+the matching `vulkan.library` from the support build on a guest volume.
+The executable needs that library at startup. The copy test uses no GPU.
+On older guest images, include the matching `dos64.library` to avoid a
+misleading shell diagnostic about optional file support on a failed test.
+
+```text
+Stack 4194304
+Assign LIBS: VMWORK0: ADD
+VMWORK0:NV12Roundtrip
+VMWORK0:NV12Roundtrip VMWORK0:reference.nv12
+```
+
+The first invocation generates a pattern. The optional second invocation
+reads eight tightly packed 128×96 NV12 frames, exactly 147456 bytes. Supply
+your own file. Both tests reuse two input buffers with 160 and 192 byte
+strides, clear them and verify all eight live frames in reverse order.
+Look for `frames=8 nv12=147456 crop=pass color=pass timestamp=pass ownership=pass`.
+An unreadable, short or oversized file must return 10. This standalone
+test covers the handoff of decoded pixels. Browser playback still requires
+a decoder factory and a lifecycle test inside Chrome.
 
 ## QEMU checks
 
