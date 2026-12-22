@@ -38,6 +38,83 @@ The browser and engine use LLD's resolved zero slots. The smaller resident
 V8 link uses an aligned zero slot in BSS. Any other GOT use needs review.
 These scripts depend on the exact toolchain, layout and upstream pins.
 
+## AArch64 loader compatibility
+
+This build requires AROS native thread-local storage in LoadSeg and Exec.
+An AArch64 processor alone does not establish compatibility. In the 156
+preview, the first `R_AARCH64_TLSDESC_ADR_PAGE21` relocation in
+`.rela.text` is number 2373 in `cef-blink.library` and number 13363 in
+`v8.library`. These indices change with the link. An unknown type 562
+at either point stops loading before graphical initialization. The loader
+must handle the full 562, 563, 564, 569 sequence, initialize TLS sections
+and resolve independent storage for each task. Replacing the launcher or
+selecting software rendering leaves these requirements unchanged.
+
+Keep this build on a matching OS. A port to a system without native TLS
+would need compatible Chromium and V8 objects, task-local runtime support
+and a corresponding packaging path. The current packer deliberately
+requires native TLS evidence. Never discard unknown relocations.
+
+## Apple GPU and video test
+
+`build-engine-support` also builds `GPUCaps`, `ServeGPU` and `TryGPU`.
+Use a separate test copy of the complete Chromium drawer, with the matching
+Vulkan loader. Copy the three test files to RAM: on AROS. Start TCP/IP with
+loopback enabled, leave port 19858 free, and run one command per cold host.
+The normal preview launcher stays in software mode.
+
+```text
+Execute RAM:TryGPU DATA:Chromium156 SOFTWARE
+Execute RAM:TryGPU DATA:Chromium156
+```
+
+The launcher refuses to reuse an active CEF host. Close the test session
+and wait for its host to exit before switching modes. Keep the two RAM:
+profiles separate. The GPU run requires Vulkan 1.1, the native AROS
+surface API, a hardware Apple device, a graphics queue and swapchain
+support. A Mesa device must also identify its driver as Honeykrisp via
+`VkPhysicalDeviceDriverProperties`. A missing prerequisite stops this run. Inspect stdout for the
+device and Vulkan Video extensions. Capture the serial log and screenshot
+through `GPU1 DONE`. A timeout, crash or missing result needs investigation.
+
+* Check `chrome://gpu` for the compositing status and the native ANGLE
+  Vulkan renderer. A device listing alone cannot establish page acceleration.
+* `GPU1` identifies the WebGL renderer and checks a textured draw with a
+  known green pixel. SwiftShader and other software renderers are controls.
+  With both contexts available, the first square changes from green to
+  the red decoded texture. The WebGL 1 control stays green. The remaining
+  red squares each display one decoded frame in a separate 2D context.
+* `VIDEO1` submits one red 64x64 VP9 or H.264 key frame to WebCodecs under
+  each hardware preference. Expect one frame and correct pixels for each
+  supported codec. The texture check uses the first working WebGL context,
+  resets the texture to green and uploads the decoded frame directly.
+  A passing upload can still use CPU decoding or a memory copy.
+* Verify decoder identity with media logs and hardware completion evidence
+  before claiming hardware decode. In this Chromium revision the WebCodecs
+  hardware-only route needs an external decoder factory. An AROS build
+  with `ENABLE_MOJO_VIDEO_DECODER=0` lacks the Mojo route. Vulkan Video
+  flags cannot establish availability of a separate Apple video decoder.
+
+Use the matching ServeGPU and TryGPU binaries. The server publishes the
+AROS.Chromium.ServeGPU.19858 message port only after listen succeeds.
+The launcher waits up to ten seconds without consuming the one HTTP
+connection. Check the ServeGPU listening and response lines on DEBUG.
+A refused connection before GPU1 START is a page-load failure. Keep the
+attempt in the denominator.
+
+Run `python3 "$PORT/check-gpu-video.py" run-*.serial` on one capture
+per cold M1 run. It counts runs with both native WebGL shader checks
+and all four software or default frame uploads. An incomplete render
+trial returns a nonzero exit code. The hardware-preference pixel count
+is separate and does not establish hardware decoder identity.
+
+Run `python3 -B -m unittest discover -s tests -p test_gpu_video.py` with
+SDK set and FFmpeg on PATH to check the native selection policy and both
+encoded frames. The test vectors are generated from a solid red color
+source at 1 fps, one frame in yuv420p. VP9 uses lossless libvpx-vp9 with
+the IVF file and frame headers removed. AVC uses libx264 baseline level
+3.0, no B frames and no SEI, in Annex B format.
+
 ## QEMU checks
 
 Use a disposable disk, the product repository's qemu-product-check and a

@@ -1,0 +1,49 @@
+.KEY DRAWER/A,SOFTWARE/S
+.BRA {
+.KET }
+; SPDX-License-Identifier: MIT
+; Copyright (c) 2026 John Knipper
+FailAt 10
+Stack 16777216
+If NOT EXISTS "{DRAWER}/CEFHostProbe"
+    Echo "Missing Chromium test drawer"
+    Quit 20
+EndIf
+If NOT EXISTS RAM:ServeGPU
+    Echo "Missing RAM:ServeGPU"
+    Quit 20
+EndIf
+If NOT EXISTS LIBS:cef-blink.library
+    C:Assign LIBS: "{DRAWER}" ADD
+EndIf
+FailAt 21
+"{DRAWER}/CEFHostProbe" present
+If NOT WARN
+    Echo "CEF is active. Leaving the existing session alone."
+    Quit 10
+EndIf
+FailAt 10
+If "{SOFTWARE}" EQ "SOFTWARE"
+    Echo "GPU1 starting software control"
+    C:Run >NIL: <NIL: "{DRAWER}/CEFHost" RAM:ChromiumSWTest --resources-dir "{DRAWER}/CEF" --allow-stop --debug-native --software-rendering
+Else
+    FailAt 21
+    RAM:GPUCaps
+    If WARN
+        Echo "GPU1 no verified Apple GPU. Use SOFTWARE for a separate control."
+        Quit 10
+    EndIf
+    FailAt 10
+    Echo "GPU1 starting ANGLE Vulkan"
+    C:Run >NIL: <NIL: "{DRAWER}/CEFHost" RAM:ChromiumGPUTest --resources-dir "{DRAWER}/CEF" --allow-stop --debug-native
+EndIf
+"{DRAWER}/CEFHostProbe" wait
+C:Run >NIL: <NIL: RAM:ServeGPU
+FailAt 21
+RAM:ServeGPU wait
+If WARN
+    Echo "GPU1 loopback server unavailable. No browser launched."
+    Quit 20
+EndIf
+FailAt 10
+"{DRAWER}/Chromium" http://127.0.0.1:19858/

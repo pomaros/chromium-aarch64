@@ -80,7 +80,7 @@ headers = ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
 Path("media-page.h").write_text("static const char reply[] = " +
                                 json.dumps(headers + page.decode("ascii")) + ";\n")
 PY
-    build_unit -I. "$port/probes/ServeMedia.c" -o "$2"
+    build_unit -I. "$port/probes/ServeMedia.c" -o "$2" "${@:3}"
 }
 build_probe_server decoding-info ServeTiming
 build_probe_server custom-elements ServeTags
@@ -88,6 +88,9 @@ build_probe_server azerty ServeKeys
 build_probe_server widevine ServeWidevine
 build_probe_server cenc ServeCenc
 build_probe_server media ServeMedia
+build_probe_server gpu-video ServeGPU -DFD_SETSIZE=1024 -DGPU_PROBE -ldebug
+build_unit "$port/probes/GPUCaps.c" -lvulkan -ldebug -o GPUCaps
+cp "$port/probes/TryGPU" .
 clients=(CEFHost CEFSubprocess CEFHostProbe Chromium)
 for client in "${clients[@]}"; do
     dir=CEFHost
@@ -98,4 +101,4 @@ for client in "${clients[@]}"; do
         -I"$work/src" "$work/aros-web/tools/$dir/$client.c" libcef.a -lv8 -lvulkan \
         -lcybergraphics -lgraphics -lintuition -ldebug -o "$client"
 done
-shasum -a 256 "${clients[@]}" cef.library vulkan.library ServeMedia ServeCenc ServeWidevine ServeTiming ServeTags ServeKeys CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256
+shasum -a 256 "${clients[@]}" cef.library vulkan.library GPUCaps ServeGPU TryGPU ServeMedia ServeCenc ServeWidevine ServeTiming ServeTags ServeKeys CefBrowser CefVersion LoadCheck V8Symbol V8Real EngineTime >support.sha256
