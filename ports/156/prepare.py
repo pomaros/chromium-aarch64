@@ -56,6 +56,27 @@ def overlay(repo, patch, check_only):
     subprocess.run(cmd + [HERE / patch], check=True)
 
 
+def worker_overlays(repo, source, name, check_only):
+    # Both patches touch the failure path, so a reverse check of the
+    # affinity patch alone no longer describes the final source. Replay
+    # the pair on the verified staged file and accept only known states.
+    patches = [HERE / f"{name}-worker-{part}.patch" for part in ("affinity", "context")]
+    current = (repo / source).read_bytes()
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / source
+        path.parent.mkdir(parents=True)
+        staged = subprocess.check_output(["git", "-C", repo, "show", ":" + source])
+        path.write_bytes(staged)
+        states = [staged]
+        for patch in patches:
+            subprocess.run(["git", "apply", patch], cwd=temp, check=True)
+            states.append(path.read_bytes())
+    require(current in states, "Unexpected worker changes in " + source)
+    require(not check_only or current == states[-1], "Missing worker overlay in " + source)
+    for patch in patches[states.index(current):]:
+        overlay(repo, patch.name, False)
+
+
 def install(path, data, check_only):
     if path.exists():
         require(path.read_bytes() == data, "Refusing to overwrite " + str(path))
@@ -144,7 +165,7 @@ def main():
                   "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch",
                   "widevine-arm64.patch", "cdm-vp9-profile0.patch", "standalone-profiler.patch",
                   "ozone-shortcuts.patch", "ozone-keymap.patch",
-                  "pa-window.patch", "chromium-worker-affinity.patch",
+                  "pa-window.patch",
                   "blink-tag-factory.patch", "blink-element-types.patch",
                   "blink-attribute-triggers.patch",
                   "blink-no-event.patch", "blink-canvas-atom.patch",
@@ -155,7 +176,8 @@ def main():
     overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
-    overlay(src / "v8", "v8-worker-affinity.patch", a.check)
+    worker_overlays(src, "base/threading/aros_native_task.cc", "chromium", a.check)
+    worker_overlays(src / "v8", "src/base/platform/aros-native-task.cc", "v8", a.check)
     overlay(dawn, "dawn-generator-paths.patch", a.check)
     overlay(dawn, "dawn-go-path.patch", a.check)
     devtools = src / "third_party/devtools-frontend/src"

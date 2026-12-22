@@ -112,6 +112,16 @@ python3 src/cef/tools/version_manager.py --check
 "$PORT/check-resident"
 ```
 
+The native Chromium and V8 task adapters use the SDK's
+`aros/crt_thread_context.h` to admit workers before they run user code.
+On AROS run `worker-context /SYS/C/Execute` or pass any nonempty regular
+file that the parent can read. The probe joins eight workers of each kind
+and checks the parent after each pair. A failure mask reports successful
+operations with bit 0 for inherited descriptor metadata, bit 1 for path
+metadata and bit 2 for a separate open, read and close. A pass covers
+worker file access. Browser profile persistence needs a separate launch,
+shutdown and restart test.
+
 Append `--check` to prepare.py to verify an existing setup. The script checks
 the manifest digest, all patch digests, bases and staged Git trees. This check
 does not inspect unrelated unstaged files or provision the DEPS checkout.
