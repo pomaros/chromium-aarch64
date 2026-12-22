@@ -1,0 +1,16 @@
+diff --git a/base/message_loop/message_pump_aros.cc b/base/message_loop/message_pump_aros.cc
+--- a/base/message_loop/message_pump_aros.cc
++++ b/base/message_loop/message_pump_aros.cc
+@@ -560,7 +560,11 @@
+     timeout_pointer = &timeout_value;
+   }
+ 
+-  uint32_t signal_mask = wakeup_mask_ | port_mask_;
++  // WaitSelect() clears every signal of the mask it is given, also when it only
++  // polls. A wake-up that arrives after DoWork() must survive the poll: Run()
++  // would otherwise block until the delay DoWork() computed before it.
++  const bool poll = !wait_indefinitely && timeout.is_zero();
++  uint32_t signal_mask = (poll ? 0 : wakeup_mask_) | port_mask_;
+   int result = 0;
+   if (max_socket_fd >= 0) {
+     result = aros::SocketWaitSelect(
