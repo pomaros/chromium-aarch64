@@ -20,6 +20,9 @@ scoped_refptr<media::VideoFrame> CopyNv12Frame(
   if (!gfx::Rect(coded).Contains(visible)) {
     return nullptr;
   }
+  // CopyTo writes only the coded pixels. VideoFrame exposes the entire
+  // plane span, including alignment padding. Keep those bytes defined
+  // until the upload and readback paths have been measured on the target.
   auto frame = Frame::CreateZeroInitializedFrame(media::PIXEL_FORMAT_NV12,
                                                   coded, visible, natural,
                                                   timestamp);
