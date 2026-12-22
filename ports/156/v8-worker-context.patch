@@ -1,20 +1,17 @@
 --- a/src/base/platform/aros-native-task.cc
 +++ b/src/base/platform/aros-native-task.cc
-@@ -12,4 +12,5 @@
- #include <proto/kernel.h>
- #include <proto/task.h>
+@@ -6,4 +6,5 @@
+ #include <exec/semaphores.h>
+ #include <exec/tasks.h>
 +#include <aros/crt_thread_context.h>
- 
- #ifdef AROS_NATIVE_TASK_TRACE
-@@ -28,19 +29,13 @@
-   Task* waiter;
+ #include <dos/dostags.h>
+ #include <resources/task.h>
+@@ -29,18 +30,10 @@
    ULONG signal;
-+  CRTThreadContextSet contexts;
-+  Task* creator;
-+  ULONG admission_signal;
+   bool finished;
 +  bool reported;
 +  bool admitted;
-   bool finished;
++  CRTThreadContextSet runtime;
  };
  
  namespace {
@@ -31,7 +28,7 @@
 -};
  void TaskEntry() {
    TASK_TRACE("entry");
-@@ -48,25 +43,17 @@
+@@ -48,25 +41,21 @@
    ObtainSemaphore(&control->gate);
    ReleaseSemaphore(&control->gate);
 -  void (*enter[8])() = {};
@@ -48,65 +45,77 @@
 -      leave[count++] = hook->leave;
 -    }
 -    ReleaseSemaphore(&hooks->lock);
-+  TASK_TRACE("CRT enter");
-+  const bool admitted = CRTThreadContextEnter(&control->contexts);
+-  }
+   TASK_TRACE("CRT enter");
+-  for (unsigned i = 0; i < count; ++i) if (enter[i]) enter[i]();
++  // This task needs its own C runtime instance (descriptors, current
++  // directory), made from what the creator captured. Report the result: the
++  // creator waits for it and keeps the providers loaded until then.
++  const bool admitted = CRTThreadContextEnter(&control->runtime);
 +  ObtainSemaphore(&control->gate);
 +  control->admitted = admitted;
 +  control->reported = true;
-+  Signal(control->creator, control->admission_signal);
++  if (!admitted) control->finished = true;
++  if (control->waiter) Signal(control->waiter, control->signal);
++  control->waiter = nullptr;
 +  ReleaseSemaphore(&control->gate);
-+  if (admitted) {
-+    TASK_TRACE("user entry");
-+    control->entry(control->argument);
-+    TASK_TRACE("CRT leave");
-+    CRTThreadContextLeave(&control->contexts);
-   }
--  TASK_TRACE("CRT enter");
--  for (unsigned i = 0; i < count; ++i) if (enter[i]) enter[i]();
--  TASK_TRACE("user entry");
--  control->entry(control->argument);
--  TASK_TRACE("CRT leave");
++  if (!admitted) return;
+   TASK_TRACE("user entry");
+   control->entry(control->argument);
+   TASK_TRACE("CRT leave");
 -  while (count) { --count; if (leave[count]) leave[count](); }
++  CRTThreadContextLeave(&control->runtime);
    ObtainSemaphore(&control->gate);
    TASK_TRACE("finished");
-@@ -103,4 +90,16 @@
-   KrnGetCPUMask(cpus > 1 ? 1 + slot % (cpus - 1) : 0, mask);
- #endif
-+  // Capture on the creator before DOS makes the child visible. Only the
-+  // creator may close the library pins, even on failed admission.
-+  const BYTE bit = AllocSignal(-1);
-+  if (bit < 0 || !CRTThreadContextCapture(&control->contexts)) {
-+    if (bit >= 0) FreeSignal(bit);
-+    if (reinterpret_cast<IPTR>(mask) != TASKAFFINITY_ANY)
-+      KrnFreeCPUMask(mask);
+@@ -88,4 +77,8 @@
+   if (!control) return nullptr;
+   InitSemaphore(&control->gate);
++  if (!CRTThreadContextCapture(&control->runtime)) {
 +    FreeVec(control);
 +    return nullptr;
 +  }
-+  control->creator = FindTask(nullptr);
-+  control->admission_signal = 1u << bit;
+   control->entry = entry;
+   control->argument = argument;
+@@ -96,5 +89,9 @@
+ #else
+   APTR mask = KrnAllocCPUMask();
+-  if (!mask) { FreeVec(control); return nullptr; }
++  if (!mask) {
++    CRTThreadContextCancel(&control->runtime);
++    FreeVec(control);
++    return nullptr;
++  }
+   static unsigned next_cpu = 0;
+   const unsigned cpus = KrnGetCPUCount();
+@@ -103,4 +100,9 @@
+   KrnGetCPUMask(cpus > 1 ? 1 + slot % (cpus - 1) : 0, mask);
+ #endif
++  const BYTE bit = AllocSignal(-1);
++  if (bit >= 0) {
++    control->waiter = FindTask(nullptr);
++    control->signal = 1UL << bit;
++  }
    ObtainSemaphore(&control->gate);
    TASK_TRACE("create");
-@@ -118,7 +117,24 @@
-   ReleaseSemaphore(&control->gate);
-   if (!process) {
-+    CRTThreadContextCancel(&control->contexts);
-+    FreeSignal(bit);
+@@ -120,5 +122,22 @@
      if (reinterpret_cast<IPTR>(mask) != TASKAFFINITY_ANY)
        KrnFreeCPUMask(mask);
++    if (bit >= 0) FreeSignal(bit);
++    CRTThreadContextCancel(&control->runtime);
      FreeVec(control);
 +    return nullptr;
 +  }
-+  // Do not publish a handle until all providers have admitted the task.
-+  // Leave and ReleasePins operate on disjoint fields in this set.
++  // The task signals under the gate, so once it has reported, the signal has
++  // arrived and the bit can be freed.
 +  for (;;) {
-+    Wait(control->admission_signal);
 +    ObtainSemaphore(&control->gate);
 +    const bool reported = control->reported;
 +    ReleaseSemaphore(&control->gate);
 +    if (reported) break;
++    if (bit >= 0) Wait(1UL << bit); else Delay(1);
 +  }
-+  FreeSignal(bit);
-+  CRTThreadContextReleasePins(&control->contexts);
++  if (bit >= 0) FreeSignal(bit);
++  CRTThreadContextReleasePins(&control->runtime);
 +  if (!control->admitted) {
 +    ArosNativeTaskJoin(control);
      return nullptr;
