@@ -26,8 +26,13 @@ class Planes(unittest.TestCase):
         text = "\n".join("12:01:02.103 " + CHECK["PREFIX"] + s for s in rows)
         analyze = CHECK["analyze"]
         self.assertTrue(analyze(text)["passed"])
-        for bad in (text.replace("Apple M1", "SwiftShader"), text.replace("secure=true", "secure=false"),
-                    text.replace("frames=8", "frames=7"), text.replace("samples=32", "samples=0"),
+        self.assertTrue(analyze(text, require_full=True)["passed"])
+        old = text.replace("samples=98304", "samples=32")
+        self.assertTrue(analyze(old)["passed"])
+        self.assertFalse(analyze(old)["full_frame"])
+        self.assertFalse(analyze(old, require_full=True)["passed"])
+        for bad in (text.replace("samples=98304", "samples=32", 1), text.replace("Apple M1", "SwiftShader"), text.replace("secure=true", "secure=false"),
+                    text.replace("frames=8", "frames=7"), text.replace("samples=98304", "samples=0"),
                     text.replace("DONE", "failed=timeout"), text + "\n" + text,
                     text + "\n[exec] ALERT 0x80000000", text + "\n[CEF-BROWSER] load error -102"):
             self.assertFalse(analyze(bad)["passed"], bad)
@@ -60,20 +65,29 @@ class Planes(unittest.TestCase):
                                                  "pipe:1"],input=data)
                 self.assertEqual(len(image),8*128*96*3)
                 for i in range(8):
-                    for q in range(4):
-                        offset = ((i*96 + 24 + 48*(q//2))*128 + 32 + 64*(q%2))*3
-                        expected = colors[(i+q)%8]
-                        for x,y in zip(expected,image[offset:offset+3]):
-                            self.assertLessEqual(abs(x-y),12)
+                    for y in range(96):
+                        for x in range(128):
+                            q = (y//48)*2 + x//64
+                            offset = ((i*96 + y)*128 + x)*3
+                            expected = colors[(i+q)%8]
+                            actual = image[offset:offset+3]
+                            if any(abs(a-b)>12 for a,b in zip(expected,actual)):
+                                self.fail((codec,i,x,y,expected,list(actual)))
 
     @unittest.skipUnless(os.environ.get("CHROME"), "set CHROME for the software control")
     def test_software_control(self):
-        for stale in (False,True):
-            with self.subTest(stale=stale), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        cases = [
+            ("original", "", "", None),
+            ("stale", "await draw(frame,i);", "await draw(frames[0],i);", "frame=1 x=0 y=0 "),
+            ("chroma", "p/2,0)", "min(p+ivec2(1,0),ivec2(127,95))/2,0)",
+             "frame=0 x=63 y=0 "),
+            ("corner", "    if (gl.isContextLost()", "    pixels[0] = 255; if (gl.isContextLost()",
+             "frame=0 x=0 y=95 "),
+        ]
+        for name,old,new,error in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 page,log = Path(tmp)/"page.html",Path(tmp)/"browser.log"
-                text = PAGE.read_text()
-                if stale:
-                    text = text.replace("await draw(frame,i);","await draw(frames[0],i);")
+                text = PAGE.read_text().replace(old,new)
                 page.write_text(text)
                 cmd = [os.environ["CHROME"],"--headless","--no-first-run","--disable-sync",
                        "--disable-background-networking","--disable-component-update",
@@ -93,8 +107,8 @@ class Planes(unittest.TestCase):
                         proc.wait(timeout=6)
                 events = re.findall(r'INFO:CONSOLE:\d+\] "PLANES1 ([^"]+)"',data)
                 self.assertTrue(any("SwiftShader" in s for s in events), events)
-                if stale:
-                    self.assertTrue(any("failed=Error: frame=1 quadrant=" in s for s in events),events)
+                if error:
+                    self.assertTrue(any("failed=Error: " + error in s for s in events),events)
                     self.assertNotIn("DONE",events)
                 else:
                     self.assertEqual(events[2:],[*CHECK["EXPECTED"],"DONE"])

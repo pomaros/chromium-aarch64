@@ -85,11 +85,20 @@ function renderer() {
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.readPixels(0,0,128,96,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
     if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error("GL error");
-    for (let q=0;q<4;q++) {
-      const offset = 4*((q<2 ? 71 : 23)*128 + (q%2 ? 96 : 32));
-      const rgb = colors[(index+q)%colors.length];
-      if (pixels[offset+3] !== 255 || rgb.some((v,i) => Math.abs(v-pixels[offset+i])>12))
-        throw Error("frame=" + index + " quadrant=" + q + " rgb=" + pixels.slice(offset,offset+3));
+    // readPixels starts at the bottom. Compare against the original pattern
+    // independently of the decoded strides and the shader's chroma indexing.
+    for (let y=0;y<96;y++) {
+      for (let x=0;x<128;x++) {
+        const offset = 4*((95-y)*128+x);
+        const q = (y<48 ? 0 : 2) + (x<64 ? 0 : 1);
+        const rgb = colors[(index+q)%colors.length];
+        if (pixels[offset+3] !== 255 ||
+            Math.abs(rgb[0]-pixels[offset])>12 ||
+            Math.abs(rgb[1]-pixels[offset+1])>12 ||
+            Math.abs(rgb[2]-pixels[offset+2])>12)
+          throw Error("frame=" + index + " x=" + x + " y=" + y +
+                      " rgba=" + pixels.slice(offset,offset+4));
+      }
     }
   };
 }
@@ -116,7 +125,7 @@ async function clip(codec,draw) {
       if (frame.timestamp !== timestamp(i)) throw Error("frame order");
       await draw(frame,i);
     }
-    log("codec=" + codec + " format=I420 frames=8 deltas=7 samples=32 pass");
+    log("codec=" + codec + " format=I420 frames=8 deltas=7 samples=98304 pass");
   } finally {
     clearTimeout(timer);
     if (decoder.state !== "closed") decoder.close();
