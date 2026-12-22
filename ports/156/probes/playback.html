@@ -17,6 +17,15 @@
 <script>
 const video = document.querySelector("video");
 const progress = document.querySelector("#progress");
+const params = new URLSearchParams(location.search);
+const traceEnabled = params.has("trace");
+function trace(event, extra = {}) {
+  if (traceEnabled) {
+    record(event, {wallMs: Math.round(performance.now()), ready: video.readyState,
+                   network: video.networkState, visibility: document.visibilityState,
+                   ...extra});
+  }
+}
 function record(event, extra = {}) {
   const {totalVideoFrames, droppedVideoFrames} = video.getVideoPlaybackQuality();
   const data = new URLSearchParams({
@@ -46,61 +55,103 @@ function checkWebGL() {
   const renderer = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
   const wasPlaying = !video.paused;
   if (wasPlaying) video.pause();
-  const positions = [[0.15, 0.21], [0.41, 0.37], [0.64, 0.55], [0.82, 0.77]];
-  const samples = [];
   try {
     const reference = document.createElement("canvas");
     reference.width = width;
     reference.height = height;
     const context = reference.getContext("2d", {willReadFrequently: true});
     context.drawImage(video, 0, 0);
-    const pixel = new Uint8Array(4);
-    gl.clearColor(0, 1, 0, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    if (pixel.join() !== "0,255,0,255") throw Error("clear mismatch");
-
-    const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-    const input = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, input);
-    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
-                            gl.TEXTURE_2D, texture, 0);
-    if (gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
-      throw Error("video texture framebuffer");
-    for (const [xf, yf] of positions) {
+    const rgba = context.getImageData(0, 0, width, height);
+    const positions = [[0.15, 0.21], [0.41, 0.37], [0.64, 0.55], [0.82, 0.77]];
+    const referencePixels = positions.map(([xf, yf]) => {
       const x = Math.floor(width * xf);
       const y = Math.floor(height * yf);
-      const expected = [...context.getImageData(x, y, 1, 1).data];
-      const mirrored = [...context.getImageData(x, height - 1 - y, 1, 1).data];
-      gl.readPixels(x, height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      samples.push({x, y, expected, mirrored, texture: [...pixel]});
+      const offset = (y * width + x) * 4;
+      const flipped = ((height - 1 - y) * width + x) * 4;
+      return {x, y, expected: [...rgba.data.slice(offset, offset + 4)],
+              mirrored: [...rgba.data.slice(flipped, flipped + 4)]};
+    });
+    if (!referencePixels.some(({expected: p}) => Math.max(...p.slice(0, 3)) -
+                                                 Math.min(...p.slice(0, 3)) > 60))
+      throw Error("reference lacks color");
+    const pixel = new Uint8Array(4);
+    function requireGL(stage) {
+      const error = gl.getError();
+      if (gl.isContextLost() || error !== gl.NO_ERROR)
+        throw Error(stage + " GL error " + error);
     }
-    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height,
-                       gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    gl.deleteFramebuffer(input);
-    gl.deleteTexture(texture);
+    function read(x, y) {
+      gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return [...pixel];
+    }
+    function valuesMatch(expected, actual) {
+      return expected.every((value, i) => Math.abs(value - actual[i]) <= 12);
+    }
+    function checkUpload(path, source, subImage) {
+      const texture = gl.createTexture();
+      const fbo = gl.createFramebuffer();
+      const samples = referencePixels.map(sample => ({...sample}));
+      let texturePass = false;
+      let blitPass = false;
+      let detail = "";
+      try {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (read(0, 0).join() !== "0,255,0,255") throw Error("clear mismatch");
+        requireGL("clear");
 
-    let colored = false;
-    let mismatch = false;
-    for (const sample of samples) {
-      gl.readPixels(sample.x, height - 1 - sample.y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      sample.drawn = [...pixel];
-      mismatch ||= sample.expected.some((value, i) =>
-        Math.abs(value - sample.texture[i]) > 12 || Math.abs(value - sample.drawn[i]) > 12);
-      colored ||= Math.max(...pixel.slice(0, 3)) - Math.min(...pixel.slice(0, 3)) > 60;
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        if (subImage) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA,
+                        gl.UNSIGNED_BYTE, null);
+          requireGL("allocate");
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
+        } else {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+        }
+        requireGL("upload");
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+                                gl.TEXTURE_2D, texture, 0);
+        const status = gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER);
+        if (status !== gl.FRAMEBUFFER_COMPLETE) throw Error("source framebuffer " + status);
+        for (const sample of samples) sample.texture = read(sample.x, height - 1 - sample.y);
+        requireGL("source read");
+        texturePass = samples.every(sample => valuesMatch(sample.expected, sample.texture));
+
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                           gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        requireGL("blit");
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        for (const sample of samples) sample.drawn = read(sample.x, height - 1 - sample.y);
+        requireGL("window read");
+        blitPass = samples.every(sample => valuesMatch(sample.expected, sample.drawn));
+      } catch (error) {
+        detail = error.message;
+      } finally {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+        gl.deleteFramebuffer(fbo);
+        gl.deleteTexture(texture);
+      }
+      record("webgl-upload-check", {path, renderer,
+        texture: texturePass ? "pass" : "fail", blit: blitPass ? "pass" : "fail",
+        detail, samples: JSON.stringify(samples)});
+      return texturePass && blitPass && !detail;
     }
-    if (mismatch) throw Error("video pixel mismatch");
-    if (!colored || gl.isContextLost() || gl.getError() !== gl.NO_ERROR)
-      throw Error("video texture verification");
+
+    // Keep an independent RGBA upload and a second video upload API as controls.
+    checkUpload("imagedata", rgba, false);
+    checkUpload("video-subimage", video, true);
+    if (!checkUpload("video", video, false)) throw Error("video pixel mismatch");
     image.style.width = "640px";
     document.body.appendChild(image);
     record("webgl-video-pass", {renderer});
   } catch (error) {
-    record("webgl-video-error", {renderer, detail: error.message, samples: JSON.stringify(samples)});
+    record("webgl-video-error", {renderer, detail: error.message});
   } finally {
     if (wasPlaying) video.play().catch(error => record("play-error-" + error.message));
   }
@@ -119,7 +170,6 @@ function checkSeek(value) {
   record("seeking-by-test", {target});
   video.currentTime = target;
 }
-const params = new URLSearchParams(location.search);
 if ("requestVideoFrameCallback" in video) {
   video.requestVideoFrameCallback((time, meta) => {
     record("presented-" + meta.width + "x" + meta.height);
@@ -139,23 +189,37 @@ if (context) {
 }
 const mp4 = params.has("mp4");
 const mime = mp4 ? 'video/mp4; codecs="avc1.42C01E, mp4a.40.2"' : 'video/webm; codecs="vp9"';
+trace("trace-start");
+if (traceEnabled) {
+  const timer = setTimeout(() => trace("trace-metadata-pending"), 15000);
+  video.addEventListener("loadedmetadata", () => {
+    clearTimeout(timer);
+    trace("trace-metadata");
+  }, {once: true});
+}
 if (!window.MediaSource || !MediaSource.isTypeSupported(mime)) {
   record("unsupported");
 } else {
   const source = new MediaSource();
   source.addEventListener("sourceopen", async () => {
     try {
+      trace("trace-sourceopen");
       const buffer = source.addSourceBuffer(mime);
       buffer.addEventListener("error", () => record("source-error"));
       buffer.addEventListener("updateend", () => {
+        trace("trace-updateend");
         if (source.readyState === "open" && !video.error) {
           source.endOfStream();
           video.play().catch(e => record("play-error-" + e.message));
         }
       }, {once: true});
+      trace("trace-request");
       const response = await fetch(mp4 ? "video.mp4" : "video.webm");
       if (!response.ok) throw new Error("HTTP " + response.status);
-      buffer.appendBuffer(await response.arrayBuffer());
+      trace("trace-headers", {status: response.status});
+      const media = await response.arrayBuffer();
+      trace("trace-body", {bytes: media.byteLength});
+      buffer.appendBuffer(media);
     } catch (e) {
       record("media-error-" + e.message);
     }
