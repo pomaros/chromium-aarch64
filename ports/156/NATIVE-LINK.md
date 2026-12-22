@@ -162,6 +162,38 @@ the embedded data with
 `python3 -B "$PORT/probes/make-plane-vectors.py"` using an FFmpeg build
 with libvpx-vp9 and libx264. Encoder versions can change the bytes.
 
+### Copying a linear NV12 surface into a VideoFrame
+
+The isolated `probes/nv12_frame.cc` adapter takes two CPU-readable planes.
+The producer supplies the actual UV offset, which may follow extra luma
+rows. Use even coded dimensions and an even crop origin. Keep the surface
+alive and synchronized through the call. The adapter checks both source
+and destination extents, copies active bytes into a zero-initialized frame,
+and carries the crop, natural size, color space and timestamp. The caller
+can return the original surface immediately afterwards.
+
+Run the copy tests from this repository in a fresh output directory.
+
+```sh
+out=$(mktemp -d)
+c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-sanitize-recover=all tests/test_nv12_copy.cc -o "$out/check"
+"$out/check"
+```
+
+An optional directory argument checks `quadrants`, `126x90` and `1024x272`
+in both `.padded` and `.nv12` form. The former uses 64-byte pitch alignment
+and 16-row luma alignment. The latter is the tight reference. The same
+test runs on AROS with a volume such as `VMWORK0:` as its argument.
+
+For the Chromium 156 API check, use the existing compilation command for
+`obj/media/base/base/video_frame.o` from `ninja -t commands -s` in the
+prepared Chrome output tree. Substitute the absolute adapter source and
+redirect both `-o` and `-MF` to fresh files outside that tree. A relocatable
+link with the original object resolves the VideoFrame methods. The copy
+tests exercise the plane transfer only. The wrapper still needs a decoder
+factory and an in-browser lifecycle test before it can serve playback.
+
 ## QEMU checks
 
 Use a disposable disk, the product repository's qemu-product-check and a
