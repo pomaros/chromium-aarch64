@@ -18,12 +18,15 @@ LLVM to the compiler prefix and ARCHIVE to a specific libc++.a.
       "$PORT/probes/SharedMutex.cpp" "$ARCHIVE" -L"$LLVM/lib" \
       -lc++abi -lunwind -lpthread -o SharedMutex
 
-Run SharedMutex on AROS. It constructs 256 locks over storage seeded with
+Run SharedMutex on AROS. It constructs each of three lock types 256 times over storage seeded with
 distinct values, including 1 and 8 in the native flag. Only the valid
-instances are locked, in both exclusive and shared modes. Expect exit code
-zero and the following line.
+instances are locked. The shared mutex also exercises shared ownership,
+and the recursive timed mutex exercises nested locking. Expect exit code
+zero and all three lines below.
 
     SharedMutex patterns=256 stale=0 PASS
+    TimedMutex patterns=256 stale=0 PASS
+    RecursiveTimedMutex patterns=256 stale=0 PASS
 
 A stale archive can report 255 failures. Rebuild libc++ with the matching
 pthread headers in a separate directory and repeat. Keep the system
@@ -62,3 +65,24 @@ constant. The link log identifies the constructor provider, and receipt.json
 records both response files, the archive, the ELF and the packed library.
 Run the software browser smoke test as well as repeated native ANGLE starts.
 An emulator without a matching graphics driver can only check software startup.
+
+## Replay the separate V8 library link
+
+The resident V8 library has its own static copy of libc++ code. Its
+timed_mutex and recursive_timed_mutex constructors also need to clear the
+native mutex flag. Keep the original module for a byte-for-byte control.
+Use the trusted preview file recorded by the V8 target of link-native.py,
+with its exact SDK, object files and Rust response file still available.
+
+    python3 "$PORT/relink-v8.py" --preview "$RESIDENT/preview" \
+      --archive "$ARCHIVE" --sha256 "$SHA256" --ar "$LLVM/bin/llvm-ar" \
+      --out "$OUT"
+
+Use distinct output directories for each archive. The script reuses the
+existing V8 monolith and bridge objects and checks both constructor bodies
+in the packed module against mutex.cpp.obj in the selected archive. This
+check assumes the two constructors remain leaf functions with no relocations
+in their bodies in this LLVM 20 build. Confirm that the control reproduces
+the original v8.library before pairing a candidate with the engine. Record
+both module hashes for each run. Keep an in-progress comparison on the same
+two modules until its final sample.
