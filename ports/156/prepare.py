@@ -193,6 +193,7 @@ def main():
     overlay(work / "aros-web", web_patch, a.check)
     overlay(work / "aros-web", "cef-host-omnibox.patch", a.check)
     overlay(work / "aros-web", "cef-host-ram-media.patch", a.check)
+    overlay(work / "aros-web", "cef-host-profile.patch", a.check)
     overlay(src / "cef", "cef-api.patch", a.check)
     overlay(src / "cef", "cef-standalone.patch", a.check)
     overlay(src / "cef", "cef-standalone-prefs.patch", a.check)
