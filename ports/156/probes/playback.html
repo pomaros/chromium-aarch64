@@ -17,10 +17,11 @@
 <script>
 const video = document.querySelector("video");
 const progress = document.querySelector("#progress");
-function record(event) {
+function record(event, extra = {}) {
   const {totalVideoFrames, droppedVideoFrames} = video.getVideoPlaybackQuality();
   const data = new URLSearchParams({
-    event, time: video.currentTime, frames: totalVideoFrames, dropped: droppedVideoFrames
+    event, time: video.currentTime, frames: totalVideoFrames, dropped: droppedVideoFrames,
+    ...extra
   });
   progress.textContent = event + " · " + totalVideoFrames + " frames";
   fetch("log?" + data, {cache: "no-store"}).catch(() => {});
@@ -30,9 +31,74 @@ video.addEventListener("error", () => record("video-error-" + video.error.messag
 for (const name of ["loadedmetadata", "playing", "waiting", "ended"]) {
   video.addEventListener(name, () => record(name));
 }
+function checkWebGL() {
+  const width = video.videoWidth;
+  const height = video.videoHeight;
+  const image = document.createElement("canvas");
+  image.width = width;
+  image.height = height;
+  const gl = image.getContext("webgl2", {antialias: false, preserveDrawingBuffer: true});
+  if (!gl) {
+    record("webgl-unavailable");
+    return;
+  }
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  try {
+    const reference = document.createElement("canvas");
+    reference.width = width;
+    reference.height = height;
+    const context = reference.getContext("2d", {willReadFrequently: true});
+    context.drawImage(video, 0, 0);
+    const pixel = new Uint8Array(4);
+    gl.clearColor(0, 1, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (pixel.join() !== "0,255,0,255") throw Error("clear mismatch");
+
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    const input = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, input);
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+                            gl.TEXTURE_2D, texture, 0);
+    if (gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+      throw Error("video texture framebuffer");
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                       gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.deleteFramebuffer(input);
+    gl.deleteTexture(texture);
+
+    let colored = false;
+    for (const [xf, yf] of [[0.15, 0.21], [0.41, 0.37], [0.64, 0.55], [0.82, 0.77]]) {
+      const x = Math.floor(width * xf);
+      const y = Math.floor(height * yf);
+      const expected = context.getImageData(x, y, 1, 1).data;
+      gl.readPixels(x, height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      if (expected.some((value, i) => Math.abs(value - pixel[i]) > 12))
+        throw Error("video pixel mismatch");
+      colored ||= Math.max(...pixel.slice(0, 3)) - Math.min(...pixel.slice(0, 3)) > 60;
+    }
+    if (!colored || gl.isContextLost() || gl.getError() !== gl.NO_ERROR)
+      throw Error("video texture verification");
+    image.style.width = "640px";
+    document.body.appendChild(image);
+    record("webgl-video-pass", {renderer});
+  } catch (error) {
+    record("webgl-video-error", {renderer, detail: error.message});
+  }
+}
+const params = new URLSearchParams(location.search);
 if ("requestVideoFrameCallback" in video) {
-  video.requestVideoFrameCallback((time, meta) =>
-    record("presented-" + meta.width + "x" + meta.height));
+  video.requestVideoFrameCallback((time, meta) => {
+    record("presented-" + meta.width + "x" + meta.height);
+    if (params.has("webgl")) checkWebGL();
+  });
+} else if (params.has("webgl")) {
+  record("webgl-frame-callback-unavailable");
 }
 const context = document.querySelector("canvas").getContext("2d");
 if (context) {
@@ -42,7 +108,7 @@ if (context) {
   context.fillText(label, 0, 30);
   record("text-width-" + Math.round(context.measureText(label).width));
 }
-const mp4 = new URLSearchParams(location.search).has("mp4");
+const mp4 = params.has("mp4");
 const mime = mp4 ? 'video/mp4; codecs="avc1.42C01E, mp4a.40.2"' : 'video/webm; codecs="vp9"';
 if (!window.MediaSource || !MediaSource.isTypeSupported(mime)) {
   record("unsupported");
