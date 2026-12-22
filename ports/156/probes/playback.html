@@ -44,6 +44,10 @@ function checkWebGL() {
   }
   const info = gl.getExtension("WEBGL_debug_renderer_info");
   const renderer = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  const wasPlaying = !video.paused;
+  if (wasPlaying) video.pause();
+  const positions = [[0.15, 0.21], [0.41, 0.37], [0.64, 0.55], [0.82, 0.77]];
+  const samples = [];
   try {
     const reference = document.createElement("canvas");
     reference.width = width;
@@ -66,6 +70,14 @@ function checkWebGL() {
                             gl.TEXTURE_2D, texture, 0);
     if (gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
       throw Error("video texture framebuffer");
+    for (const [xf, yf] of positions) {
+      const x = Math.floor(width * xf);
+      const y = Math.floor(height * yf);
+      const expected = [...context.getImageData(x, y, 1, 1).data];
+      const mirrored = [...context.getImageData(x, height - 1 - y, 1, 1).data];
+      gl.readPixels(x, height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      samples.push({x, y, expected, mirrored, texture: [...pixel]});
+    }
     gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height,
                        gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
@@ -73,29 +85,46 @@ function checkWebGL() {
     gl.deleteTexture(texture);
 
     let colored = false;
-    for (const [xf, yf] of [[0.15, 0.21], [0.41, 0.37], [0.64, 0.55], [0.82, 0.77]]) {
-      const x = Math.floor(width * xf);
-      const y = Math.floor(height * yf);
-      const expected = context.getImageData(x, y, 1, 1).data;
-      gl.readPixels(x, height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      if (expected.some((value, i) => Math.abs(value - pixel[i]) > 12))
-        throw Error("video pixel mismatch");
+    let mismatch = false;
+    for (const sample of samples) {
+      gl.readPixels(sample.x, height - 1 - sample.y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      sample.drawn = [...pixel];
+      mismatch ||= sample.expected.some((value, i) =>
+        Math.abs(value - sample.texture[i]) > 12 || Math.abs(value - sample.drawn[i]) > 12);
       colored ||= Math.max(...pixel.slice(0, 3)) - Math.min(...pixel.slice(0, 3)) > 60;
     }
+    if (mismatch) throw Error("video pixel mismatch");
     if (!colored || gl.isContextLost() || gl.getError() !== gl.NO_ERROR)
       throw Error("video texture verification");
     image.style.width = "640px";
     document.body.appendChild(image);
     record("webgl-video-pass", {renderer});
   } catch (error) {
-    record("webgl-video-error", {renderer, detail: error.message});
+    record("webgl-video-error", {renderer, detail: error.message, samples: JSON.stringify(samples)});
+  } finally {
+    if (wasPlaying) video.play().catch(error => record("play-error-" + error.message));
   }
+}
+function checkSeek(value) {
+  const target = Number(value);
+  if (!Number.isFinite(target) || target <= 0 || target >= video.duration) {
+    record("seek-error-target");
+    return;
+  }
+  video.addEventListener("seeked", () => {
+    record("seeked", {target});
+    video.requestVideoFrameCallback((time, meta) =>
+      record("presented-after-seek", {target, mediaTime: meta.mediaTime}));
+  }, {once: true});
+  record("seeking-by-test", {target});
+  video.currentTime = target;
 }
 const params = new URLSearchParams(location.search);
 if ("requestVideoFrameCallback" in video) {
   video.requestVideoFrameCallback((time, meta) => {
     record("presented-" + meta.width + "x" + meta.height);
     if (params.has("webgl")) checkWebGL();
+    if (params.has("seek")) checkSeek(params.get("seek"));
   });
 } else if (params.has("webgl")) {
   record("webgl-frame-callback-unavailable");
