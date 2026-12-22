@@ -116,7 +116,7 @@ function checkWebGL() {
     gl.uniform1i(gl.getUniformLocation(program, "tex"), 0);
     requireGL("shader setup");
 
-    function checkUpload(path, source, subImage) {
+    function checkUpload(path, source, subImage, internalFormat = gl.RGBA) {
       const texture = gl.createTexture();
       const fbo = gl.createFramebuffer();
       const samples = referencePixels.map(sample => ({...sample}));
@@ -136,12 +136,12 @@ function checkWebGL() {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
         if (subImage) {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA,
+          gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, gl.RGBA,
                         gl.UNSIGNED_BYTE, null);
           requireGL("allocate");
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
         } else {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+          gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, gl.RGBA, gl.UNSIGNED_BYTE, source);
         }
         requireGL("upload");
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
@@ -180,10 +180,48 @@ function checkWebGL() {
       return texturePass && blitPass && shaderPass && !detail;
     }
 
-    // Keep an independent RGBA upload and a second video upload API as controls.
+    function checkImmutableTexture() {
+      const texture = gl.createTexture();
+      const fbo = gl.createFramebuffer();
+      try {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+                                gl.TEXTURE_2D, texture, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+          throw Error("immutable framebuffer");
+        gl.clearColor(0, 1, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        const x = Math.floor(width / 2);
+        const y = Math.floor(height / 2);
+        const before = read(x, y).join();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        requireGL("immutable setup");
+
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+        const error = gl.getError();
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+        const after = read(x, y).join();
+        requireGL("immutable read");
+        const passed = before === "0,255,0,255" && error === gl.INVALID_OPERATION && after === before;
+        record(passed ? "webgl-immutable-pass" : "webgl-immutable-error",
+               {renderer, error, before, after});
+      } finally {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteFramebuffer(fbo);
+        gl.deleteTexture(texture);
+      }
+    }
+
+    // Exercise sized and unsized definitions independently of the upload API.
     checkUpload("imagedata", rgba, false);
-    checkUpload("video-subimage", video, true);
-    if (!checkUpload("video", video, false)) throw Error("video pixel mismatch");
+    checkUpload("video-subimage", video, true, gl.RGBA8);
+    checkUpload("video-subimage-rgba", video, true);
+    checkUpload("video-rgba8", video, false, gl.RGBA8);
+    const videoPass = checkUpload("video", video, false);
+    checkImmutableTexture();
+    if (!videoPass) throw Error("video pixel mismatch");
     image.style.width = "640px";
     document.body.appendChild(image);
     record("webgl-video-pass", {renderer});
