@@ -245,13 +245,76 @@ function checkSeek(value) {
   record("seeking-by-test", {target});
   video.currentTime = target;
 }
+function measureWebGLUploads(mode, time, firstFrame) {
+  if (mode !== "image" && mode !== "subimage") {
+    record("webgl-rate-error", {detail: "expected image or subimage"});
+    return;
+  }
+  const image = document.createElement("canvas");
+  const gl = image.getContext("webgl2", {antialias: false});
+  if (!gl) {
+    record("webgl-unavailable", {mode});
+    return;
+  }
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  const texture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  if (mode === "subimage")
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, video.videoWidth, video.videoHeight,
+                  0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  const uploadMs = [];
+  let callback;
+  let lastFrame = firstFrame;
+  let lastTime = time;
+  function upload(now, frame) {
+    lastFrame = frame;
+    lastTime = now;
+    const start = performance.now();
+    if (mode === "image")
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    else
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, video);
+    uploadMs.push(performance.now() - start);
+    gl.flush();
+    callback = video.requestVideoFrameCallback(upload);
+  }
+  video.addEventListener("ended", () => {
+    video.cancelVideoFrameCallback(callback);
+    const drainStart = performance.now();
+    gl.finish();
+    const drainMs = performance.now() - drainStart;
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0,
+                            gl.TEXTURE_2D, texture, 0);
+    const pixel = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    const error = gl.getError();
+    uploadMs.sort((a, b) => a - b);
+    const percentile = p => uploadMs[Math.ceil(p * uploadMs.length) - 1].toFixed(2);
+    record(error === gl.NO_ERROR && !gl.isContextLost() ? "webgl-rate" : "webgl-rate-error", {
+      renderer, mode, error, alpha: pixel[3], uploads: uploadMs.length,
+      presented: lastFrame.presentedFrames - firstFrame.presentedFrames + 1,
+      wallMs: (lastTime - time).toFixed(2),
+      mediaMs: ((lastFrame.mediaTime - firstFrame.mediaTime) * 1000).toFixed(2),
+      p50Ms: percentile(0.5), p95Ms: percentile(0.95), maxMs: percentile(1),
+      drainMs: drainMs.toFixed(2)
+    });
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(texture);
+  }, {once: true});
+  upload(time, firstFrame);
+}
 if ("requestVideoFrameCallback" in video) {
   video.requestVideoFrameCallback((time, meta) => {
     record("presented-" + meta.width + "x" + meta.height);
-    if (params.has("webgl")) checkWebGL();
+    if (params.has("webgl-rate")) measureWebGLUploads(params.get("webgl-rate"), time, meta);
+    else if (params.has("webgl")) checkWebGL();
     if (params.has("seek")) checkSeek(params.get("seek"));
   });
-} else if (params.has("webgl")) {
+} else if (params.has("webgl") || params.has("webgl-rate")) {
   record("webgl-frame-callback-unavailable");
 }
 const context = document.querySelector("canvas").getContext("2d");
