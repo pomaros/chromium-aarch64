@@ -126,10 +126,12 @@ Execute RAM:TryGPU DATA:Chromium156
 ```
 
 Capture the serial log through `PLANES1 DONE` or `PLANES1 failed=`.
-Use `python3 -B "$PORT/check-video-planes.py" --full-frame run.serial` on
-new M1 runs. Expect two lines ending in `samples=98304 pass`. Omit
-`--full-frame` to also accept Preview 2 logs with 32 samples per codec.
-The checker reports `full_frame` as false for these older captures.
+Use `python3 -B "$PORT/check-video-planes.py" --surfaces run.serial`.
+Each codec must report 98,304 full image samples, followed by 90,720
+samples each for cropped I420 and synthetic NV12. The checker also
+accepts complete earlier full image tests with `--full-frame`. Omit
+both options to accept Preview 2 logs with 32 samples per codec.
+The JSON flags `full_frame` and `surfaces` identify coverage.
 A software renderer, a missing frame check, an alert or an incomplete run
 fails the native check. Restore the original ServeGPU for the GPU1 test.
 
@@ -139,14 +141,23 @@ planes to host memory, uploads them to three reusable R8 textures and runs
 a BT.601 limited-range conversion in a WebGL 2 fragment shader. The check
 compares every pixel against the rotating quadrant pattern, including the
 outer edges and both sides of each color boundary. It allows up to 12
-levels of RGB error per channel and requires opaque alpha. This verifies
-the conversion and texture path only. Readback synchronizes each frame.
+levels of RGB error per channel and requires opaque alpha.
+
+A second view starts at (2, 4) and covers 126 by 90 pixels. WebCodecs
+copies its I420 planes into separate offsets with 160, 80 and 96 bytes
+per row. The test reuses the luma texture and interleaves the two chroma
+planes on the CPU to model NV12. Its RG8 texture uses 80 texels for a
+160-byte row. Both views use the original pattern in coded coordinates
+as their reference. No native NV12 decoder surface is imported.
+
+This verifies the conversion and texture path only. Readback synchronizes each frame.
 It gives no playback performance measure or hardware decode evidence.
 
 Run `python3 -B tests/test_video_planes.py -v` from the repository root.
 FFmpeg and ffprobe verify both clips independently. Set `CHROME` to a
 local Chrome executable to exercise SwiftShader with a stale frame,
-a one-pixel chroma shift and a single corrupted corner pixel. Regenerate
+a one-pixel chroma shift, a corrupted corner pixel, an incorrect crop
+origin, a mismatched chroma stride and reversed UV channels. Regenerate
 the embedded data with
 `python3 -B "$PORT/probes/make-plane-vectors.py"` using an FFmpeg build
 with libvpx-vp9 and libx264. Encoder versions can change the bytes.

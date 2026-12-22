@@ -27,6 +27,15 @@ class Planes(unittest.TestCase):
         analyze = CHECK["analyze"]
         self.assertTrue(analyze(text)["passed"])
         self.assertTrue(analyze(text, require_full=True)["passed"])
+        self.assertFalse(analyze(text, require_surfaces=True)["passed"])
+        padded = text
+        for i,full in enumerate(CHECK["EXPECTED"]):
+            extra = CHECK["SURFACES"][2*i+1]
+            padded = padded.replace(full, full + "\n" + CHECK["PREFIX"] + extra)
+        self.assertTrue(analyze(padded, require_surfaces=True)["passed"])
+        for bad in (padded.replace("90720","90719"), padded.replace("160,80,96","160,80,80"),
+                    padded.replace("2,4,126,90","0,0,126,90"), padded.replace("NV12-synthetic","NV12")):
+            self.assertFalse(analyze(bad)["passed"])
         old = text.replace("samples=98304", "samples=32")
         self.assertTrue(analyze(old)["passed"])
         self.assertFalse(analyze(old)["full_frame"])
@@ -81,6 +90,10 @@ class Planes(unittest.TestCase):
             ("stale", "await draw(frame,i);", "await draw(frames[0],i);", "frame=1 x=0 y=0 "),
             ("chroma", "p/2,0)", "min(p+ivec2(1,0),ivec2(127,95))/2,0)",
              "frame=0 x=63 y=0 "),
+            ("origin", "visibleRect:crop", "visibleRect:{...crop,x:0}", "unexpected frame format or crop"),
+            ("stride", "bytes,plane.offset,plane.stride", "bytes,plane.offset,i===2 && options ? 80 : plane.stride",
+             "frame=0 x="),
+            ("uv-order", "texelFetch(uv,p/2,0).rg", "texelFetch(uv,p/2,0).gr", "frame=0 x=0 y=0 "),
             ("corner", "    if (gl.isContextLost()", "    pixels[0] = 255; if (gl.isContextLost()",
              "frame=0 x=0 y=95 "),
         ]
@@ -111,7 +124,7 @@ class Planes(unittest.TestCase):
                     self.assertTrue(any("failed=Error: " + error in s for s in events),events)
                     self.assertNotIn("DONE",events)
                 else:
-                    self.assertEqual(events[2:],[*CHECK["EXPECTED"],"DONE"])
+                    self.assertEqual(events[2:],[*CHECK["SURFACES"],"DONE"])
 
 
 if __name__ == "__main__":

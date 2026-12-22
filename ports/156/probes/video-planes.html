@@ -2,14 +2,14 @@
 <!-- SPDX-License-Identifier: MIT
      Copyright (c) 2026 John Knipper -->
 <meta charset="utf-8">
-<title>Chromium | I420 video</title>
+<title>Chromium | I420 and NV12 video</title>
 <style>
 body {background:#131e2a;color:#cfe2ef;font:15px/1.5 monospace;margin:24px}
 canvas {width:256px;height:192px;image-rendering:pixelated}
 pre {white-space:pre-wrap}
 </style>
 <h2>Chromium 156 / WebGL 2</h2>
-<p>Software video decode, GPU color conversion. Eight frames per codec.</p>
+<p>Software video decode, GPU color conversion. Eight frames per codec. NV12 is synthesized on the CPU.</p>
 <canvas id="output" width="128" height="96"></canvas>
 <pre id="report"></pre>
 <script>
@@ -45,60 +45,112 @@ function renderer() {
   // BT.601 limited range. I420 rows start at the top of the output image.
   attach(gl.FRAGMENT_SHADER, `
     precision highp float;
-    uniform sampler2D luma, cb, cr;
+    uniform sampler2D luma, cb, cr, uv;
+    uniform bool interleaved;
+    uniform int height;
     out vec4 pixel;
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
-      p.y = textureSize(luma,0).y - 1 - p.y;
+      p.y = height - 1 - p.y;
       float y = (texelFetch(luma,p,0).r * 255.0 - 16.0) / 219.0;
-      float u = (texelFetch(cb,p/2,0).r * 255.0 - 128.0) / 224.0;
-      float v = (texelFetch(cr,p/2,0).r * 255.0 - 128.0) / 224.0;
+      vec2 chroma = interleaved ? texelFetch(uv,p/2,0).rg :
+                    vec2(texelFetch(cb,p/2,0).r, texelFetch(cr,p/2,0).r);
+      float u = (chroma.x * 255.0 - 128.0) / 224.0;
+      float v = (chroma.y * 255.0 - 128.0) / 224.0;
       pixel = vec4(y + 1.402*v, y - 0.344136*u - 0.714136*v, y + 1.772*u, 1.0);
     }`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
-  const sizes = [[128,96],[64,48],[64,48]];
-  for (const [i,name] of ["luma","cb","cr"].entries()) {
+  const sizes = [[128,96],[64,48],[64,48],[64,48]];
+  const heightUniform = gl.getUniformLocation(program,"height");
+  const mode = gl.getUniformLocation(program,"interleaved");
+  for (const [i,name] of ["luma","cb","cr","uv"].entries()) {
     gl.activeTexture(gl.TEXTURE0 + i);
     gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
-    gl.texStorage2D(gl.TEXTURE_2D,1,gl.R8,...sizes[i]);
+    gl.texStorage2D(gl.TEXTURE_2D,1,i === 3 ? gl.RG8 : gl.R8,...sizes[i]);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
     gl.uniform1i(gl.getUniformLocation(program,name),i);
   }
   const pixels = new Uint8Array(128*96*4);
-  let bytes = new Uint8Array(0);
-  return async (frame,index) => {
-    if (frame.format !== "I420" || frame.visibleRect.width !== 128 ||
-        frame.visibleRect.height !== 96) throw Error("unexpected frame format " + frame.format);
-    if (bytes.length < frame.allocationSize()) bytes = new Uint8Array(frame.allocationSize());
-    const layout = await frame.copyTo(bytes);
-    if (layout.length !== 3) throw Error("expected three planes");
-    for (const [i,plane] of layout.entries()) {
-      gl.activeTexture(gl.TEXTURE0 + i);
-      gl.pixelStorei(gl.UNPACK_ROW_LENGTH,plane.stride);
-      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,...sizes[i],gl.RED,gl.UNSIGNED_BYTE,bytes,plane.offset);
-    }
+  const crop = {x:2,y:4,width:126,height:90};
+  // Separate padded strides, disjoint offsets and guard bytes between planes.
+  const padded = {layout:[{offset:17,stride:160},{offset:14437,stride:80},
+                          {offset:18059,stride:96}]};
+  const bytes = new Uint8Array(22400);
+  const pairs = new Uint8Array(16 + 160*45);
+
+  function upload(unit,width,height,data,offset,stride) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    // UNPACK_ROW_LENGTH counts texels. An RG8 chroma texel holds two bytes.
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH,unit === 3 ? stride/2 : stride);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,width,height,
+                     unit === 3 ? gl.RG : gl.RED,gl.UNSIGNED_BYTE,data,offset);
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH,0);
+  }
+  function check(index,rect,nv12) {
+    const {width,height} = rect;
+    gl.viewport(0,0,width,height);
+    gl.uniform1i(heightUniform,height);
+    gl.uniform1i(mode,nv12 ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES,0,3);
-    gl.readPixels(0,0,128,96,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
     if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error("GL error");
     // readPixels starts at the bottom. Compare against the original pattern
     // independently of the decoded strides and the shader's chroma indexing.
-    for (let y=0;y<96;y++) {
-      for (let x=0;x<128;x++) {
-        const offset = 4*((95-y)*128+x);
-        const q = (y<48 ? 0 : 2) + (x<64 ? 0 : 1);
+    for (let y=0;y<height;y++) {
+      for (let x=0;x<width;x++) {
+        const offset = 4*((height-1-y)*width+x);
+        const q = (y+rect.y<48 ? 0 : 2) + (x+rect.x<64 ? 0 : 1);
         const rgb = colors[(index+q)%colors.length];
         if (pixels[offset+3] !== 255 ||
             Math.abs(rgb[0]-pixels[offset])>12 ||
             Math.abs(rgb[1]-pixels[offset+1])>12 ||
             Math.abs(rgb[2]-pixels[offset+2])>12)
           throw Error("frame=" + index + " x=" + x + " y=" + y +
-                      " rgba=" + pixels.slice(offset,offset+4));
+                      " rgba=" + pixels.slice(offset,offset+4) + " width=" + width +
+                      " nv12=" + nv12);
       }
+    }
+  }
+  async function planar(frame,index,rect,options) {
+    const {width,height} = rect;
+    const visible = frame.visibleRect;
+    if (frame.format !== "I420" || visible.x !== rect.x || visible.y !== rect.y ||
+        visible.width !== width || visible.height !== height)
+      throw Error("unexpected frame format or crop");
+    bytes.fill(0xa5);
+    const layout = await frame.copyTo(bytes,options);
+    if (layout.length !== 3) throw Error("expected three planes");
+    for (const [i,plane] of layout.entries()) {
+      if (options && (plane.offset !== options.layout[i].offset ||
+                      plane.stride !== options.layout[i].stride))
+        throw Error("unexpected layout for plane " + i);
+      upload(i,i ? width/2 : width,i ? height/2 : height,bytes,plane.offset,plane.stride);
+    }
+    check(index,rect,false);
+    return layout;
+  }
+  return async (frame,index) => {
+    await planar(frame,index,{x:0,y:0,width:128,height:96});
+    const view = new VideoFrame(frame,{visibleRect:crop});
+    try {
+      const [,u,v] = await planar(view,index,crop,padded);
+      // Exercise NV12 sampling with the same luma and a synthetic UV plane.
+      pairs.fill(0x5a);
+      for (let y=0;y<crop.height/2;y++) {
+        for (let x=0;x<crop.width/2;x++) {
+          const dst = 16 + y*160 + x*2;
+          pairs[dst] = bytes[u.offset + y*u.stride + x];
+          pairs[dst+1] = bytes[v.offset + y*v.stride + x];
+        }
+      }
+      upload(3,crop.width/2,crop.height/2,pairs,16,160);
+      check(index,crop,true);
+    } finally {
+      view.close();
     }
   };
 }
@@ -126,6 +178,7 @@ async function clip(codec,draw) {
       await draw(frame,i);
     }
     log("codec=" + codec + " format=I420 frames=8 deltas=7 samples=98304 pass");
+    log("codec=" + codec + " crop=2,4,126,90 strides=160,80,96 I420=90720 NV12-synthetic=90720 pass");
   } finally {
     clearTimeout(timer);
     if (decoder.state !== "closed") decoder.close();
