@@ -88,6 +88,47 @@ int main(int argc, char** argv) {
     REQUIRE(index == (i + 1) * kFrameBytes);
     frame.reset();
   }
+  // The second consumer dirties both planes including row padding. Keep
+  // the first frame live through reuse and the third beyond pool teardown.
+  scoped_refptr<Frame> survivor;
+  const gfx::Size small(126, 90);
+  const gfx::Rect full(small);
+  const aros_video::Nv12View padded{126, 90, 160, 192, y, uv};
+  {
+    media::VideoFramePool pool;
+    auto first = CopyNv12Frame(padded, full, small, color, {}, pool);
+    auto second = CopyNv12Frame(padded, full, small, color, {}, pool);
+    REQUIRE(first && second);
+    const auto* address = second->data(Frame::kY);
+    REQUIRE(address != first->data(Frame::kY));
+    for (auto plane : {Frame::kY, Frame::kUV}) {
+      auto data = second->writable_span(plane);
+      std::fill(data.begin(), data.end(), 0xff);
+    }
+    second.reset();
+    std::fill(y.begin(), y.end(), 0x45);
+    std::fill(uv.begin(), uv.end(), 0x67);
+    REQUIRE(!CopyNv12Frame(padded, crop, small, color, {}, pool));
+    survivor = CopyNv12Frame(padded, full, small, color, base::Microseconds(7), pool);
+    REQUIRE(survivor && survivor->data(Frame::kY) == address);
+    for (auto plane : {Frame::kY, Frame::kUV}) {
+      const auto data = first->data_span(plane);
+      REQUIRE(std::all_of(data.begin(), data.end(), [](uint8_t b) { return !b; }));
+    }
+  }
+  REQUIRE(survivor->timestamp() == base::Microseconds(7));
+  REQUIRE(survivor->ColorSpace() == color);
+  for (auto plane : {Frame::kY, Frame::kUV}) {
+    const auto data = survivor->data_span(plane);
+    const size_t stride = survivor->stride(plane);
+    const size_t rows = plane == Frame::kY ? 90 : 45;
+    REQUIRE(stride > 126);
+    for (size_t i = 0; i < data.size(); ++i) {
+      const bool pixel = i % stride < 126 && i / stride < rows;
+      REQUIRE(data[i] == (pixel ? (plane == Frame::kY ? 0x45 : 0x67) : 0));
+    }
+  }
+  std::printf("VFRAME reuse=pass padding=pass shutdown=pass\n");
   std::printf("VFRAME source=%s frames=8 nv12=147456 crop=pass color=pass timestamp=pass ownership=pass\n",
               argc == 2 ? "file" : "pattern");
   return 0;
