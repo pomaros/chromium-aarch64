@@ -1,0 +1,55 @@
+.KEY TEST/S,PLANES/S,SOFTWARE/S
+.BRA {
+.KET }
+; SPDX-License-Identifier: MIT
+; Copyright (c) 2026 John Knipper
+FailAt 10
+Stack 16777216
+If NOT EXISTS "DATA:Chromium156GPU/CEFHostProbe"
+    Echo "Cannot find DATA:Chromium156GPU"
+    Quit 20
+EndIf
+If "{TEST}" EQ "TEST"
+    If "{PLANES}" EQ "PLANES"
+        Echo "Select one test at a time."
+        Quit 10
+    EndIf
+EndIf
+If NOT EXISTS LIBS:cef-blink.library
+    C:Assign LIBS: "DATA:Chromium156GPU" ADD
+EndIf
+FailAt 21
+"DATA:Chromium156GPU/CEFHostProbe" present
+If NOT WARN
+    Echo "CEF is active. Leaving the existing session alone."
+    Quit 10
+EndIf
+FailAt 10
+If "{SOFTWARE}" EQ "SOFTWARE"
+    Echo "Starting Chromium in software mode"
+    C:Run >NIL: <NIL: "DATA:Chromium156GPU/CEFHost" RAM:ChromiumSWTest --resources-dir "DATA:Chromium156GPU/CEF" --allow-stop --debug-native --software-rendering
+Else
+    FailAt 21
+    "DATA:Chromium156GPU/GPUCaps"
+    If WARN
+        Echo "No verified Apple GPU. Use SOFTWARE for the separate control."
+        Quit 10
+    EndIf
+    FailAt 10
+    Echo "Starting Chromium with ANGLE Vulkan"
+    C:Run >NIL: <NIL: "DATA:Chromium156GPU/CEFHost" RAM:ChromiumGPUTest --resources-dir "DATA:Chromium156GPU/CEF" --allow-stop --debug-native
+EndIf
+"DATA:Chromium156GPU/CEFHostProbe" wait
+If "{PLANES}" EQ "PLANES"
+    C:Run >NIL: <NIL: "DATA:Chromium156GPU/ServePlanes"
+    "DATA:Chromium156GPU/ServePlanes" wait
+    "DATA:Chromium156GPU/Chromium" http://127.0.0.1:19858/
+Else
+    If "{TEST}" EQ "TEST"
+        C:Run >NIL: <NIL: "DATA:Chromium156GPU/ServeGPU"
+        "DATA:Chromium156GPU/ServeGPU" wait
+        "DATA:Chromium156GPU/Chromium" http://127.0.0.1:19858/
+    Else
+        "DATA:Chromium156GPU/Chromium" about:blank
+    EndIf
+EndIf
