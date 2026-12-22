@@ -287,6 +287,32 @@ function measureVideoFrames(time, firstFrame, onFrame, onEnded) {
   }, {once: true});
   observe(time, firstFrame);
 }
+function measureDisplay(time, firstFrame) {
+  const mode = params.get("display-rate") || "plain";
+  if (mode !== "plain" && mode !== "raf" && mode !== "paint") {
+    record("display-rate-error", {detail: "expected plain, raf, or paint"});
+    return;
+  }
+  if (mode === "paint" && !context) {
+    record("display-rate-error", {detail: "2D canvas unavailable"});
+    return;
+  }
+  let animationFrames = 0;
+  let animation;
+  function tick() {
+    animationFrames++;
+    if (mode === "paint") {
+      context.fillStyle = animationFrames % 2 ? "white" : "black";
+      context.fillRect(0, 40, 8, 8);
+    }
+    animation = requestAnimationFrame(tick);
+  }
+  if (mode !== "plain") animation = requestAnimationFrame(tick);
+  measureVideoFrames(time, firstFrame, null, counters => {
+    if (animation !== undefined) cancelAnimationFrame(animation);
+    record("display-rate", {...counters, mode, animationFrames});
+  });
+}
 function measureWebGLUploads(mode, time, firstFrame) {
   if (mode !== "image" && mode !== "subimage") {
     record("webgl-rate-error", {detail: "expected image or subimage"});
@@ -340,8 +366,7 @@ function measureWebGLUploads(mode, time, firstFrame) {
 if ("requestVideoFrameCallback" in video) {
   video.requestVideoFrameCallback((time, meta) => {
     record("presented-" + meta.width + "x" + meta.height);
-    if (params.has("display-rate"))
-      measureVideoFrames(time, meta, null, counters => record("display-rate", counters));
+    if (params.has("display-rate")) measureDisplay(time, meta);
     else if (params.has("webgl-rate")) measureWebGLUploads(params.get("webgl-rate"), time, meta);
     else if (params.has("webgl")) checkWebGL();
     if (params.has("seek")) checkSeek(params.get("seek"));
