@@ -265,6 +265,28 @@ function checkSeek(value) {
   record("seeking-by-test", {target});
   video.currentTime = target;
 }
+function measureVideoFrames(time, firstFrame, onFrame, onEnded) {
+  let callback;
+  let callbacks = 0;
+  let lastFrame = firstFrame;
+  let lastTime = time;
+  function observe(now, frame) {
+    lastFrame = frame;
+    lastTime = now;
+    callbacks++;
+    onFrame?.();
+    callback = video.requestVideoFrameCallback(observe);
+  }
+  video.addEventListener("ended", () => {
+    video.cancelVideoFrameCallback(callback);
+    const presented = lastFrame.presentedFrames - firstFrame.presentedFrames + 1;
+    onEnded({callbacks, presented, missedCallbacks: presented - callbacks,
+      wallMs: (lastTime - time).toFixed(2),
+      mediaMs: ((lastFrame.mediaTime - firstFrame.mediaTime) * 1000).toFixed(2)
+    });
+  }, {once: true});
+  observe(time, firstFrame);
+}
 function measureWebGLUploads(mode, time, firstFrame) {
   if (mode !== "image" && mode !== "subimage") {
     record("webgl-rate-error", {detail: "expected image or subimage"});
@@ -285,12 +307,7 @@ function measureWebGLUploads(mode, time, firstFrame) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, video.videoWidth, video.videoHeight,
                   0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   const uploadMs = [];
-  let callback;
-  let lastFrame = firstFrame;
-  let lastTime = time;
-  function upload(now, frame) {
-    lastFrame = frame;
-    lastTime = now;
+  measureVideoFrames(time, firstFrame, () => {
     const start = performance.now();
     if (mode === "image")
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
@@ -298,10 +315,7 @@ function measureWebGLUploads(mode, time, firstFrame) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, video);
     uploadMs.push(performance.now() - start);
     gl.flush();
-    callback = video.requestVideoFrameCallback(upload);
-  }
-  video.addEventListener("ended", () => {
-    video.cancelVideoFrameCallback(callback);
+  }, counters => {
     const drainStart = performance.now();
     gl.finish();
     const drainMs = performance.now() - drainStart;
@@ -315,27 +329,25 @@ function measureWebGLUploads(mode, time, firstFrame) {
     uploadMs.sort((a, b) => a - b);
     const percentile = p => uploadMs[Math.ceil(p * uploadMs.length) - 1].toFixed(2);
     record(error === gl.NO_ERROR && !gl.isContextLost() ? "webgl-rate" : "webgl-rate-error", {
-      renderer, mode, error, alpha: pixel[3], uploads: uploadMs.length,
-      presented: lastFrame.presentedFrames - firstFrame.presentedFrames + 1,
-      wallMs: (lastTime - time).toFixed(2),
-      mediaMs: ((lastFrame.mediaTime - firstFrame.mediaTime) * 1000).toFixed(2),
+      ...counters, renderer, mode, error, alpha: pixel[3], uploads: uploadMs.length,
       p50Ms: percentile(0.5), p95Ms: percentile(0.95), maxMs: percentile(1),
       drainMs: drainMs.toFixed(2)
     });
     gl.deleteFramebuffer(fbo);
     gl.deleteTexture(texture);
-  }, {once: true});
-  upload(time, firstFrame);
+  });
 }
 if ("requestVideoFrameCallback" in video) {
   video.requestVideoFrameCallback((time, meta) => {
     record("presented-" + meta.width + "x" + meta.height);
-    if (params.has("webgl-rate")) measureWebGLUploads(params.get("webgl-rate"), time, meta);
+    if (params.has("display-rate"))
+      measureVideoFrames(time, meta, null, counters => record("display-rate", counters));
+    else if (params.has("webgl-rate")) measureWebGLUploads(params.get("webgl-rate"), time, meta);
     else if (params.has("webgl")) checkWebGL();
     if (params.has("seek")) checkSeek(params.get("seek"));
   });
-} else if (params.has("webgl") || params.has("webgl-rate")) {
-  record("webgl-frame-callback-unavailable");
+} else if (params.has("webgl") || params.has("webgl-rate") || params.has("display-rate")) {
+  record(params.has("display-rate") ? "display-rate-unavailable" : "webgl-frame-callback-unavailable");
 }
 const context = document.querySelector("canvas").getContext("2d");
 if (context) {
