@@ -1,0 +1,35 @@
+--- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_aros.h
++++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_aros.h
+@@ -36,6 +36,14 @@
+ // KrnAllocPages treats a non-null address as an exact physical-page request.
+ constexpr bool kHintIsAdvisory = false;
+ std::atomic<int32_t> s_allocPageErrorCode{0};
++
++// Only linked by the isolated allocation probe. Count the bytes that
++// would otherwise be allocated above the address bitmap and freed.
++static std::atomic<uint64_t> skipped_bytes{0};
++extern "C" uint64_t ArosPaSkippedBytes();
++extern "C" uint64_t ArosPaSkippedBytes() {
++  return skipped_bytes.load(std::memory_order_relaxed);
++}
+ 
+ namespace {
+ 
+@@ -551,7 +559,16 @@
+   // The transition-era kernel backend cannot yet provide anonymous pages for
+   // large unhinted reservations. Go straight to the tracked Exec bridge for
+   // those requests instead of paying for a known-failing kernel probe.
+-  const bool skip_kernel_anonymous_probe = !hint && log_request;
++  bool skip_kernel_anonymous_probe = !hint && log_request;
++#if !PA_BUILDFLAG(HAS_64_BIT_POINTERS)
++  // Probe only for kernels whose unhinted public pages are always above
++  // the pool bitmap. Keep exact addresses, JIT and other page tags intact.
++  if (!skip_kernel_anonymous_probe && !hint && length >= 1024 * 1024 &&
++      tag == PageTag::kPartitionAlloc && !(flags & MEMF_EXECUTABLE)) {
++    skipped_bytes.fetch_add(length, std::memory_order_relaxed);
++    skip_kernel_anonymous_probe = true;
++  }
++#endif
+   void* result = skip_kernel_anonymous_probe
+                      ? nullptr
+                      : KrnAllocPages(reinterpret_cast<void*>(hint), length,

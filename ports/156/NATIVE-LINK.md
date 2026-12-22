@@ -218,6 +218,36 @@ An unreadable, short or oversized file must return 10. This standalone
 test covers the handoff of decoded pixels. Browser playback still requires
 a decoder factory and a lifecycle test inside Chrome.
 
+Both inputs also exercise the overload taking a VideoFramePool.
+It clears the exposed padding of recycled frames after copying coded
+pixels. Expect `VFRAME reuse=pass padding=pass shutdown=pass` after
+reusing a deliberately dirtied frame while another remains live.
+
+### Isolated PartitionAlloc measurement
+
+For kernels where unhinted public mappings always land above the address
+pool bitmap, a large allocation may map and release pages before using the
+tracked Exec allocation. To measure that cost, compile one alternative
+object in the same prepared workspace as the NV12 check.
+
+```sh
+python3 -B "$PORT/build-pa-probe.py" "$PWD/pa-probe"
+```
+
+The script applies pa-exec-probe.patch to a private header copy. Only
+unhinted non-executable PartitionAlloc requests from 1 MiB up to but
+excluding 64 MiB use the direct Exec path in this test. Larger unhinted
+requests already take that path. The probe leaves V8, other tags and exact
+address requests alone. The prepared sources and Ninja output stay intact.
+The standard build does not enable this experiment.
+
+For an isolated link replace the single allocator_core/page_allocator.o
+entry in a copy of inputs.rsp with the probe object. Verify both hashes in
+receipt.json and check the link map. Sample `ArosPaSkippedBytes()` before
+and after a timed loop to count the requested bytes whose kernel allocation
+was skipped. This is a process-wide counter. Actual memory savings and
+timing require target measurements against the same workload.
+
 ## QEMU checks
 
 Use a disposable disk, the product repository's qemu-product-check and a
