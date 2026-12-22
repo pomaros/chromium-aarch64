@@ -196,6 +196,16 @@ tools before testing identical binaries on hardware. Check the boot identity
 before and after each hardware run. An ABI probe cannot establish JavaScript
 execution, rendering, browser startup or CDM playback.
 
+ANGLE uses Chromium's passthrough command decoder by default. On Apple M1
+with the Vulkan backend, selecting passthrough restored the pixels from
+`texImage2D(video)` with an unsized `RGBA` internal format. The
+[playback probe](probes/playback.html) checks the texture, framebuffer blit
+and shader sampling independently.
+
+The probe also checks rejected redefinitions of immutable textures. Chromium
+returned `INVALID_OPERATION` and changed the destination pixels in both an
+AROS Vulkan run and a macOS Metal control run.
+
 The browser needs a matching resident v8.library in addition to libv8.a.
 Check the actual libc++ symbol imports against the resident exports and
 qualify the executable memory hooks before enabling JIT on hardware.

@@ -1,0 +1,15 @@
+diff --git a/ui/gl/gl_features.cc b/ui/gl/gl_features.cc
+--- a/ui/gl/gl_features.cc
++++ b/ui/gl/gl_features.cc
+@@ -106,11 +106,7 @@
+ // Feature lives in ui/gl because it affects the GL binding initialization on
+ // platforms that would otherwise not default to using EGL bindings.
+ BASE_FEATURE(kDefaultPassthroughCommandDecoder,
+-#if BUILDFLAG(IS_AROS)
+-             base::FEATURE_DISABLED_BY_DEFAULT);
+-#else
+              base::FEATURE_ENABLED_BY_DEFAULT);
+-#endif
+ #endif  // BUILDFLAG(ENABLE_VALIDATING_COMMAND_DECODER)
+ 
+ 
