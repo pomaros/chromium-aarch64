@@ -220,6 +220,26 @@ function checkWebGL() {
     checkUpload("video-subimage-rgba", video, true);
     checkUpload("video-rgba8", video, false, gl.RGBA8);
     const videoPass = checkUpload("video", video, false);
+    if (params.has("canvas-source")) {
+      const source = document.createElement("canvas");
+      source.width = width;
+      source.height = height;
+      const sourceGL = source.getContext("webgl2", {antialias: false, preserveDrawingBuffer: true});
+      if (sourceGL) {
+        sourceGL.enable(sourceGL.SCISSOR_TEST);
+        for (const {x, y, expected} of referencePixels) {
+          sourceGL.scissor(x, height - 1 - y, 1, 1);
+          sourceGL.clearColor(...expected.map(value => value / 255));
+          sourceGL.clear(sourceGL.COLOR_BUFFER_BIT);
+        }
+        sourceGL.disable(sourceGL.SCISSOR_TEST);
+        checkUpload("gpu-canvas-rgba", source, false);
+        checkUpload("gpu-canvas-rgba8", source, false, gl.RGBA8);
+        checkUpload("gpu-canvas-subimage", source, true);
+      } else {
+        record("webgl-canvas-source-unavailable", {renderer});
+      }
+    }
     checkImmutableTexture();
     if (!videoPass) throw Error("video pixel mismatch");
     image.style.width = "640px";
