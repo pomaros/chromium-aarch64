@@ -31,13 +31,20 @@ Code CheckConfig(const media::VideoDecoderConfig& config) {
 }  // namespace
 
 Vp9VideoDecoder::Vp9VideoDecoder(std::unique_ptr<Backend> backend,
-                                 scoped_refptr<base::SequencedTaskRunner> runner)
-    : backend_(std::move(backend)), runner_(std::move(runner)) {}
+                                 scoped_refptr<base::SequencedTaskRunner> runner,
+                                 bool platform_decoder)
+    : backend_(std::move(backend)), runner_(std::move(runner)),
+      platform_decoder_(platform_decoder) {}
 
 Vp9VideoDecoder::~Vp9VideoDecoder() = default;
 
+bool Vp9VideoDecoder::IsPlatformDecoder() const {
+  return platform_decoder_;
+}
+
 media::VideoDecoderType Vp9VideoDecoder::GetDecoderType() const {
-  return media::VideoDecoderType::kTesting;
+  return platform_decoder_ ? media::VideoDecoderType::kUnknown
+                           : media::VideoDecoderType::kTesting;
 }
 
 void Vp9VideoDecoder::Initialize(const media::VideoDecoderConfig& config,
