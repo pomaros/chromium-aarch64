@@ -1,0 +1,134 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 John Knipper -->
+<meta charset="utf-8">
+<title>Chromium | I420 video</title>
+<style>
+body {background:#131e2a;color:#cfe2ef;font:15px/1.5 monospace;margin:24px}
+canvas {width:256px;height:192px;image-rendering:pixelated}
+pre {white-space:pre-wrap}
+</style>
+<h2>Chromium 156 / WebGL 2</h2>
+<p>Software video decode, GPU color conversion. Eight frames per codec.</p>
+<canvas id="output" width="128" height="96"></canvas>
+<pre id="report"></pre>
+<script>
+"use strict";
+const clips = {"vp09.00.10.08":["gkmDQmAH8AX2ADgkHBgAAADAfY/47KkdB/xWVIAAeK+dGDvftTcAZ+r232sI4c3kqpgHETxoxM2tbtxw2fwVRenrM0XbU9o9R6UKgA==","hgBAkpwAQAAACX83qPowcUAAAGAPJ/jZ76qt3TkyJz3bAhSxLdefbVVKZlklYMfgyZKjDbQ8p18Lcein0Pi7qPRkeFpocmYqhNtOQzkzFUJwS0U+mhyZiqE20Ahkp3LpR9Yrl0o+sVy56WA=","hgBAkpwAQAAAAgAAXO89+ULYVL3GV+uKwodWGuTllrctchwmnAC+DaWtr46tXMyLKzmFpidWrmZVk4Tx12XjBIBPsrOYWmJ1auZkWVnMLRXCEc7GyqzSGOd9qGxX+weznXZeMOIA","hgBAkpwAQAAAAgAAVIC8dX1JDsHr80ND4kNh6c2D1+aGh+gBjCN5ZfUjfbW15CGCpHSgwr1HTxnqdACMZ53YLJdqKSX/2bmTxOemmfEEV6Gu3qvbL4mDg7Xb1Pfg","hgBAkpwAQAAAAgAAXO8zXU5+K/2D2c67Lxsqs0hjnfaTNmuHXZeNlVmkMccYm/kGo90TK6WApkHMgOUd/9j2PbVof132qhj+Qaj3RMrpX7gJF0luP/NnxA7/mz4gd4BA","hgBAkpwAQAAAAgAAXO89+DbmSRtemUyS8+IIr0NdvVf3FJJKSXRiZkumUkkbXpgS3uhjqJjAcVk8eCJY2Lqy65rRc3hkqn4U2ioup6sWwOhjqG2DZ10S4y66E7uU+tMC90GIAA==","hgBAkpwAQAAAAgAAXO897QsLJKCNTujb+tZSxGTAlrWY40Ls+IHf81nJEvr7lF5o8w+/vseYff32PL2KAA==","hgBAkpwAQAAAAgAAXHk/a8sTgA=="],"avc1.42c01e":["AAAAAQkQAAAAAWdCwB7ZAg2moEBAyAAAAwAIAAADAYB4sXJAAAAAAWjLgEMsgAAAAWWIhDoRigAChLHAAEfWOAALCEnJycRigACthHAAEdmOAANpcnJydddddPXXXXXXXT111zYoAAnAxwABgujgAC4ja2trM4oAArjRwABH1jgACwha2trXXXXT111111109dde","AAAAAQkwAAABQZo5UbigACHdHAAErOOAAJvOJ8T4nzYf/4IooAAi/+OAALgUcAASxsT4nxPn8/n8/nfP5/P5/P5/P53z+fz+LxQABPujgACKjHAAFCjELiFxC4zFAAEW6IAAJAoAAjzMQAAQNgABAZcQuIXELn8/n8/nfP5/P5/P5/P53z+fz+A=","AAAAAQkwAAABQZpUVG4oAAqnxwABQojgACEbifE+J82H/+CKKAAJQXjgADDzHAAETzE+J8T5/P5/P53z+fz+fz+fz+d8/n8/mj//wRRQABLm8cAAUKY4AAhGYhcQuIXMAf/6D0UAAS5/iFxC4hc/n8/n8/n8/n8/n8/n8/n8/n8=","AAAAAQkwAAABQZpio3FAAFP6OAAKFMcAAQjMT4nxPjcUAARbo4AAoURwABCNxPifE+fz+fz+d8/n8/n8/n8/nfP5/P5o//8EUUAAS5/HAAFCiOAAIRuIXELiFzRD//BFFAAEI7xwABFQjgAChTiFxC4hc/n8/n875/P5/P5/P5/O+fz+fw==","AAAAAQkwAAABQZqCpv//h6KAAIxXxPifE+bD//D0UAATS/ifE+J8/n8/n8/n8/n8/n8/n8/n8/n80f/+CKKAAIcfjgACKhHAAFCnELiFxC41xQABCujgACVlHAAE3jELiFxC5/P5/P53z+fz+fz+fz+d8/n8/g==","AAAAAQkwAAABQZqipv//h6KAAIz/xPifE+bD//BFFAAEkbxwABFQjgAChTifE+J8/n8/n875/P5/P5/P5/O+fz+fzR//4IooAAijeOAAJWUcAATeMQuIXELjFFAAEW+OAAKFMcAAQjMQuIXELn8/n8/nfP5/P5/P5/P53z+fz+A=","AAAAAQkwAAABQZrCo3FAAEn6OAAIqEcAAUKcT4nxPjcUAAT344AAieRwABfGxPifE+fz+fz+d8/n8/n8/n8/nfP5/P/hSKAAIIcUAAQQ4oAAghxQABBDigACCHFAAEEOKAAIIcUAAQQ4oAAghxQABBDigACCHFAAEEOKAAIIcUAAQQ4oAAghxQABBDjgAChTHAAEIzELiFxC94UigACCHFAAEEOKAAIIcUAAQQ4oAAghxQABBDigACCHFAAEEOKAAIIcUAAQQ4oAAghxQABBDigACCHFAAEEOKAAIIcUAAQQ44AAoUxwABCMxC4hcQufz+fz+d8/n8/n8/n8/nfP5/P4","AAAAAQkwAAABQZrio3FAAET+OAAJWUcAATeMT4nxPjcUAARb44AAoUxwABCMxPifE+fz+fz+d8/n8/n8/n8/nfP5/P94UigACCHFAAEEOKAAIIcUAAQQ4oAAghxQABBDigACCHFAAEEOKAAIIcUAAQQ4oAAghxQABBDigACCHFAAEEOKAAIIcUAAQQ44AAoUxwABCMxC4hcQvcBAhSKAAIIUUAAQQooAAghRQABBCigACCFFAAEEKKAAIIUUAAQQooAAghRQABBCigACCFFAAEEKKAAIIUUAAQQooAAghRQABBCjgAChRHAAEI3ELiFxC5/P5/P53z+fz+fz+fz+d8/n8/g="]};
+const colors = [[255,0,0],[0,255,0],[0,0,255],[255,255,0],
+                [255,255,255],[0,0,0],[0,255,255],[255,0,255]];
+function log(message) {
+  const line = "PLANES1 " + message;
+  document.getElementById("report").textContent += line + "\n";
+  console.log(line);
+}
+function renderer() {
+  const gl = document.getElementById("output").getContext("webgl2",
+    {antialias:false,preserveDrawingBuffer:true});
+  if (!gl) throw Error("WebGL2 unavailable");
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  log("renderer=" + gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  const program = gl.createProgram();
+  function attach(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, "#version 300 es\n" + source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader);
+    gl.deleteShader(shader);
+  }
+  attach(gl.VERTEX_SHADER, `
+    void main() {
+      vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+      gl_Position = vec4(p,0.0,1.0);
+    }`);
+  // BT.601 limited range. I420 rows start at the top of the output image.
+  attach(gl.FRAGMENT_SHADER, `
+    precision highp float;
+    uniform sampler2D luma, cb, cr;
+    out vec4 pixel;
+    void main() {
+      ivec2 p = ivec2(gl_FragCoord.xy);
+      p.y = textureSize(luma,0).y - 1 - p.y;
+      float y = (texelFetch(luma,p,0).r * 255.0 - 16.0) / 219.0;
+      float u = (texelFetch(cb,p/2,0).r * 255.0 - 128.0) / 224.0;
+      float v = (texelFetch(cr,p/2,0).r * 255.0 - 128.0) / 224.0;
+      pixel = vec4(y + 1.402*v, y - 0.344136*u - 0.714136*v, y + 1.772*u, 1.0);
+    }`);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+  const sizes = [[128,96],[64,48],[64,48]];
+  for (const [i,name] of ["luma","cb","cr"].entries()) {
+    gl.activeTexture(gl.TEXTURE0 + i);
+    gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    gl.texStorage2D(gl.TEXTURE_2D,1,gl.R8,...sizes[i]);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.uniform1i(gl.getUniformLocation(program,name),i);
+  }
+  const pixels = new Uint8Array(128*96*4);
+  let bytes = new Uint8Array(0);
+  return async (frame,index) => {
+    if (frame.format !== "I420" || frame.visibleRect.width !== 128 ||
+        frame.visibleRect.height !== 96) throw Error("unexpected frame format " + frame.format);
+    if (bytes.length < frame.allocationSize()) bytes = new Uint8Array(frame.allocationSize());
+    const layout = await frame.copyTo(bytes);
+    if (layout.length !== 3) throw Error("expected three planes");
+    for (const [i,plane] of layout.entries()) {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH,plane.stride);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,...sizes[i],gl.RED,gl.UNSIGNED_BYTE,bytes,plane.offset);
+    }
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH,0);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.readPixels(0,0,128,96,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error("GL error");
+    for (let q=0;q<4;q++) {
+      const offset = 4*((q<2 ? 71 : 23)*128 + (q%2 ? 96 : 32));
+      const rgb = colors[(index+q)%colors.length];
+      if (pixels[offset+3] !== 255 || rgb.some((v,i) => Math.abs(v-pixels[offset+i])>12))
+        throw Error("frame=" + index + " quadrant=" + q + " rgb=" + pixels.slice(offset,offset+3));
+    }
+  };
+}
+async function clip(codec,draw) {
+  const frames = [];
+  let failure, timer;
+  const decoder = new VideoDecoder({
+    output(frame) { frames.push(frame); },
+    error(e) { failure = e; }
+  });
+  const timestamp = i => Math.round(i*1000000/24);
+  try {
+    decoder.configure({codec,codedWidth:128,codedHeight:96,hardwareAcceleration:"prefer-software"});
+    for (const [i,encoded] of clips[codec].entries()) {
+      const data = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+      decoder.decode(new EncodedVideoChunk({type:i ? "delta" : "key",timestamp:timestamp(i),data}));
+    }
+    await Promise.race([decoder.flush(), new Promise((_,reject) => {
+      timer = setTimeout(() => reject(Error("flush timeout")),5000);
+    })]);
+    if (failure) throw failure;
+    if (frames.length !== 8) throw Error("frames=" + frames.length);
+    for (const [i,frame] of frames.entries()) {
+      if (frame.timestamp !== timestamp(i)) throw Error("frame order");
+      await draw(frame,i);
+    }
+    log("codec=" + codec + " format=I420 frames=8 deltas=7 samples=32 pass");
+  } finally {
+    clearTimeout(timer);
+    if (decoder.state !== "closed") decoder.close();
+    for (const frame of frames) frame.close();
+  }
+}
+async function run() {
+  log("START secure=" + isSecureContext);
+  const draw = renderer();
+  for (const codec of Object.keys(clips)) await clip(codec,draw);
+  log("DONE");
+  document.title = "PLANES1 DONE";
+}
+run().catch(e => { log("failed=" + e); document.title = "PLANES1 FAILED"; });
+</script>

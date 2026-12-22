@@ -115,6 +115,36 @@ source at 1 fps, one frame in yuv420p. VP9 uses lossless libvpx-vp9 with
 the IVF file and frame headers removed. AVC uses libx264 baseline level
 3.0, no B frames and no SEI, in Annex B format.
 
+### I420 video conversion on the GPU
+
+Use a separate boot for this test. Copy the `ServePlanes` binary to
+`RAM:ServeGPU`, alongside `RAM:GPUCaps` and `RAM:TryGPU`. Use the same
+launcher and loopback port as above. Keep the installation on disk unchanged.
+
+```text
+Execute RAM:TryGPU DATA:Chromium156
+```
+
+Capture the serial log through `PLANES1 DONE` or `PLANES1 failed=`.
+Use `python3 -B "$PORT/check-video-planes.py" run.serial` for the M1.
+A software renderer, a missing frame check, an alert or an incomplete run
+fails the native check. Restore the original ServeGPU for the GPU1 test.
+
+WebCodecs requests software decoding for two 128 by 96 clips. Each begins
+with one key frame followed by seven inter frames. The page copies I420
+planes to host memory, uploads them to three reusable R8 textures and runs
+a BT.601 limited-range conversion in a WebGL 2 fragment shader. Four samples
+per frame check color, vertical orientation and stale frames. This verifies
+the conversion and texture path only. Readback synchronizes each frame.
+It gives no playback performance measure or hardware decode evidence.
+
+Run `python3 -B tests/test_video_planes.py -v` from the repository root.
+FFmpeg and ffprobe verify both clips independently. Set `CHROME` to a
+local Chrome executable to exercise SwiftShader and a deliberately stale
+frame. Regenerate the embedded data with
+`python3 -B "$PORT/probes/make-plane-vectors.py"` using an FFmpeg build
+with libvpx-vp9 and libx264. Encoder versions can change the bytes.
+
 ## QEMU checks
 
 Use a disposable disk, the product repository's qemu-product-check and a
