@@ -71,7 +71,9 @@ void Vp9VideoDecoder::Decode(scoped_refptr<media::DecoderBuffer> buffer,
   } else if (!buffer) {
     result = Code::kInvalidArgument;
   } else if (buffer->end_of_stream()) {
-    if (backend_->Flush())
+    // Before the first key the backend has no pending output. Seeking to
+    // the end may produce EOS directly after initialization or Reset().
+    if (state_ == State::kNeedKey || backend_->Flush())
       state_ = State::kFlushed;
     else
       result = Code::kPlatformDecodeFailure;
