@@ -72,6 +72,37 @@ ready to copy. No package scripts run. The hash identifies the inspected
 )
 ```
 
+## Use the module of Google Chrome for Linux ARM64
+
+Since the summer of 2026 Google publishes Chrome for Linux ARM64, and its
+package carries a current module (4.10.3112.0 in Chrome 159). It needs a
+LinuxSO with `linuxso-irelative.patch` and `linuxso-reserve.patch`: the module
+selects code for the CPU through R_AARCH64_IRELATIVE, and reserves 32 GiB of
+address space before it uses any. Only the `WidevineCdm` directory is taken.
+Its LICENSE forbids redistribution, so every user fetches it from Google.
+
+```sh
+mkdir chrome && cd chrome
+curl -fSLO https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb
+tar -xOf google-chrome-stable_current_arm64.deb data.tar.xz |
+  tar -xJf - --strip-components 4 ./opt/google/chrome/WidevineCdm
+```
+
+The result has the layout described above and is copied to the assets
+directory unchanged. Check the loader first, without the browser:
+
+```text
+SetEnv LINUXSO_DEBUG 1
+LinuxSO WidevineCdm/_platform_specific/linux_arm64/libwidevinecdm.so "GetCdmVersion void:InitializeCdmModule_4 void:DeinitializeCdmModule"
+```
+
+On 24 December 2026 a MacBook Air M1 running PomAROS natively played the
+encrypted test stream below for its 60 seconds with this module: AVC and AAC,
+480 x 360, licence accepted, 1,500 frames, none dropped. The host ran with
+`--platform linux`. Without this option sites see an unknown system.
+The stream tests the module and the licence exchange. Whether a commercial
+service accepts this browser has to be tried with an account of that service.
+
 ## Check the resident Chromium preview
 
 The [preview launcher](NATIVE-LINK.md#interactive-preview) sets the CEF

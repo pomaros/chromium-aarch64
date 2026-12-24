@@ -1,0 +1,113 @@
+diff --git a/compiler/linuxso/linuxso_intern.h b/compiler/linuxso/linuxso_intern.h
+index adc1187..c7f1270 100644
+--- a/compiler/linuxso/linuxso_intern.h
++++ b/compiler/linuxso/linuxso_intern.h
+@@ -75,6 +75,7 @@ typedef struct {
+ #define LSO_R_DTPOFF      1029
+ #define LSO_R_TPOFF       1030
+ #define LSO_R_TLSDESC     1031
++#define LSO_R_IRELATIVE   1032
+ #else
+ #define LSO_EM_NATIVE     LSO_EM_X86_64
+ #define LSO_MACHINE_NAME  "x86_64"
+@@ -276,6 +277,7 @@ int lso_pthread_ret(int aros_ret);          /* translate a pthread-style return
+ /* Linux syscall emulation (native #UD trap path and the syscall() wrapper) */
+ long lso_syscall(long nr, long a1, long a2, long a3, long a4, long a5, long a6);
+ int lso_syscall_trap_install(void);
++unsigned long lso_getauxval(unsigned long type); /* what the guest reads */
+ long lso_getrandom(void *buf, size_t len);       /* rdrand-backed, never short */
+ void lso_syscall_trap_remove(void);
+ 
+diff --git a/compiler/linuxso/lso_elf.c b/compiler/linuxso/lso_elf.c
+index 49b6ff0..3092740 100644
+--- a/compiler/linuxso/lso_elf.c
++++ b/compiler/linuxso/lso_elf.c
+@@ -434,6 +434,41 @@ static int apply_relr(struct LinuxSO *so, const uintptr_t *table, size_t bytes,
+     return 0;
+ }
+ 
++#if defined(__aarch64__)
++static int text_address(struct LinuxSO *so, uintptr_t address)
++{
++    for (int x = 0; x < so->nseg; ++x)
++        if ((so->seg[x].flags & LSO_PF_X) &&
++            address >= so->seg[x].start && address < so->seg[x].end)
++            return 1;
++    return 0;
++}
++
++/* Indirect functions: the image picks an implementation for this CPU.
++ * The AArch64 Linux ABI passes AT_HWCAP with bit 62 set, then a pointer to
++ * the structure below. They get the values the guest reads with getauxval(). */
++static int apply_irelative(struct LinuxSO *so, const lso_Rela *rela, size_t n)
++{
++    struct { unsigned long size, hwcap, hwcap2; } arg;
++    int bad = 0;
++
++    arg.size = sizeof(arg);
++    arg.hwcap = lso_getauxval(16);
++    arg.hwcap2 = lso_getauxval(26);
++    for (size_t i = 0; i < n; i++)
++    {
++        uintptr_t (*resolver)(unsigned long, const void *);
++        uintptr_t target;
++        if ((uint32_t)rela[i].r_info != LSO_R_IRELATIVE) continue;
++        resolver = (void *)(so->base + rela[i].r_addend);
++        target = resolver(arg.hwcap | (1UL << 62), &arg);
++        if (!text_address(so, target)) { bad++; continue; }
++        *(uintptr_t *)(so->base + rela[i].r_offset) = target;
++    }
++    return bad;
++}
++#endif
++
+ static int apply_relocs(struct LinuxSO *so, const lso_Rela *rela, size_t n,
+                         char *missing, size_t missinglen)
+ {
+@@ -539,6 +574,17 @@ static int apply_relocs(struct LinuxSO *so, const lso_Rela *rela, size_t n,
+             where[1] = (uintptr_t)arg;
+             break;
+         }
++#endif
++#if defined(__aarch64__)
++        case LSO_R_IRELATIVE:
++            /* The resolver is code of this image: apply_irelative() runs it
++             * once the text is executable. */
++            if (!text_address(so, so->base + rela[i].r_addend))
++            {
++                strncat(missing, " <ifunc-bounds>", missinglen - strlen(missing) - 1);
++                failed++;
++            }
++            break;
+ #endif
+         case LSO_R_TPOFF:
+             /* initial-exec TLS needs a %fs-based block we do not own */
+@@ -982,6 +1028,15 @@ struct LinuxSO *linuxso_open(const char *path, char *errbuf, size_t errlen)
+     }
+ #endif
+ 
++#if defined(__aarch64__)
++    if (apply_irelative(so, rela, relasz / sizeof(lso_Rela)) +
++        apply_irelative(so, jmprel, pltrelsz / sizeof(lso_Rela)))
++    {
++        seterr(errbuf, errlen, "%s: indirect function outside the image text", path);
++        goto fail;
++    }
++#endif
++
+     /* .eh_frame: let the program's libgcc unwind through the object */
+     if (eh.e_shoff && eh.e_shentsize == sizeof(lso_Shdr) && eh.e_shnum && eh.e_shnum < 512 &&
+         eh.e_shstrndx < eh.e_shnum)
+diff --git a/compiler/linuxso/lso_shim.c b/compiler/linuxso/lso_shim.c
+index 78a2237..f152349 100644
+--- a/compiler/linuxso/lso_shim.c
++++ b/compiler/linuxso/lso_shim.c
+@@ -639,6 +639,8 @@ static int lx_sigfillset(void *set)
+     return 0;
+ }
+ 
++unsigned long lso_getauxval(unsigned long type) { return lx_getauxval(type); }
++
+ static void lx_perror(const char *s)
+ {
+     char buf[64];

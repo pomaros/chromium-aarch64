@@ -1,0 +1,248 @@
+diff --git a/compiler/linuxso/lso_mem.c b/compiler/linuxso/lso_mem.c
+index fc8111c..75acb75 100644
+--- a/compiler/linuxso/lso_mem.c
++++ b/compiler/linuxso/lso_mem.c
+@@ -26,6 +26,10 @@
+                 shootdown on the other CPUs, and the address space is
+                 reused by the allocator soon anyway.
+ 
++      reserved - AArch64: kernel.resource reserves address space itself
++                (KrnAllocPages with MEMF_RESERVE), and granting access to a
++                page through the page protection call backs it, cleared.
++
+     Windows are handed out from a cursor shared by every process on the
+     machine (a named public semaphore), so no window is ever given out
+     twice per boot: a stale TLB entry left on another CPU by a finished
+@@ -84,6 +88,7 @@ struct lso_reserve {
+     uintptr_t base;         /* the window as handed out (native) */
+     size_t span;
+     int hosted;
++    int reserved;           /* a MEMF_RESERVE range of kernel.resource */
+     APTR *chunks;           /* native: backing of chunk i of the window, NULL = uncommitted */
+     unsigned nchunks;
+ };
+@@ -332,6 +337,121 @@ static void window_discard(struct lso_reserve *r, uintptr_t addr, size_t len)
+     }
+ }
+ 
++/* ---- reserved: address space from kernel.resource -------------------------- */
++
++#if defined(__aarch64__)
++#include <aros/kernel.h>
++#ifndef MEMF_RESERVE
++#define MEMF_RESERVE (1L << 14)
++#endif
++#define RESERVED_FLAGS (MEMF_PUBLIC | MEMF_RESERVE)
++#define RESERVED_SPACE (64UL << 30)     /* the kernel's window, aligned to its size */
++
++static KRN_PageProtect reserved_protect;
++
++/* A kernel that ignores MEMF_RESERVE backs the pages at once: not usable. */
++static int reserved_init(void)
++{
++    static int state;       /* 0 unknown, 1 usable, -1 not */
++    APTR KernelBase = mem_KernelBase, probe;
++
++    if (state)
++        return state > 0;
++    if (!KernelBase)
++        KernelBase = mem_KernelBase = OpenResource("kernel.resource");
++    state = -1;
++    if (!KernelBase)
++        return 0;
++    reserved_protect = (KRN_PageProtect)KrnGetSystemAttr(KATTR_PageProtect);
++    if (!reserved_protect || (IPTR)reserved_protect == (IPTR)-1)
++        return 0;
++    probe = KrnAllocPages(NULL, LSO_PAGE, RESERVED_FLAGS);
++    if (!probe)
++        return 0;
++    if (!KrnVirtualToPhysical(probe))
++        state = 1;
++    KrnFreePages(probe, LSO_PAGE);
++    return state > 0;
++}
++
++/* A range aligned to its own size when there is one, highest first (programs
++ * are loaded from the bottom); else any range, the guest then trims it. */
++static uintptr_t reserved_alloc(size_t len, size_t align)
++{
++    APTR KernelBase = mem_KernelBase;
++    uintptr_t base, at;
++    APTR p = KrnAllocPages(NULL, LSO_PAGE, RESERVED_FLAGS);
++
++    if (!p)
++        return 0;
++    base = (uintptr_t)p & ~(RESERVED_SPACE - 1);
++    KrnFreePages(p, LSO_PAGE);
++    if (len <= RESERVED_SPACE && align <= RESERVED_SPACE)
++        for (at = (base + RESERVED_SPACE - len) & ~(align - 1); at >= base; at -= align)
++        {
++            p = KrnAllocPages((APTR)at, len, RESERVED_FLAGS);
++            if (p)
++                return (uintptr_t)p;
++        }
++    return (uintptr_t)KrnAllocPages(NULL, len, RESERVED_FLAGS);
++}
++
++/* Access to every page of [addr, addr+len): new ones are cleared, and
++ * attributes of 0 give the pages back to the kernel. */
++static int reserved_access(uintptr_t addr, size_t len, unsigned attributes)
++{
++    uintptr_t end = (addr + len + LSO_PAGE - 1) & ~(uintptr_t)(LSO_PAGE - 1);
++
++    addr &= ~(uintptr_t)(LSO_PAGE - 1);
++    while (addr < end)
++    {
++        size_t n = end - addr;
++        if (n > (256UL << 20))
++            n = 256UL << 20;    /* the call takes a 32-bit length */
++        if (!reserved_protect((void *)addr, n, attributes))
++            return -1;
++        addr += n;
++    }
++    return 0;
++}
++
++static int reserved_commit(uintptr_t addr, size_t len)
++{
++    return reserved_access(addr, len, MAP_Readable | MAP_Writable);
++}
++
++/* MADV_DONTNEED: pages with memory read as zero afterwards. They stay
++ * accessible, so they keep their memory. */
++static void reserved_discard(uintptr_t addr, size_t len)
++{
++    APTR KernelBase = mem_KernelBase;
++    uintptr_t end = addr + len;
++
++    while (addr < end)
++    {
++        size_t n = LSO_PAGE - (addr & (LSO_PAGE - 1));
++        if (n > end - addr)
++            n = end - addr;
++        if (KrnVirtualToPhysical((APTR)addr))
++            memset((void *)addr, 0, n);
++        addr += n;
++    }
++}
++
++static void reserved_free(uintptr_t addr, size_t len)
++{
++    APTR KernelBase = mem_KernelBase;
++    KrnFreePages((APTR)addr, len);
++}
++#else
++static int reserved_init(void) { return 0; }
++static uintptr_t reserved_alloc(size_t len, size_t align) { return 0; }
++static int reserved_access(uintptr_t addr, size_t len, unsigned attributes) { return -1; }
++static int reserved_commit(uintptr_t addr, size_t len) { return -1; }
++static void reserved_discard(uintptr_t addr, size_t len) { }
++static void reserved_free(uintptr_t addr, size_t len) { }
++#endif
++
+ static void *reserve_alloc(size_t len, int prot, int flags)
+ {
+     struct lso_reserve *r = AllocMem(sizeof(*r), MEMF_ANY | MEMF_CLEAR);
+@@ -361,6 +481,25 @@ static void *reserve_alloc(size_t len, int prot, int flags)
+         r->len = r->span = len;
+         LSO_DEBUG("reserve(%lx) -> host %p", (unsigned long)len, p);
+     }
++    else if (reserved_init())
++    {
++        size_t align = LSO_CHUNK;
++        while (align < len && align < (64UL << 30))
++            align <<= 1;
++        r->start = r->base = reserved_alloc(len, align);
++        if (!r->base || (prot != LX_PROT_NONE && reserved_commit(r->base, len) != 0))
++        {
++            if (r->base)
++                reserved_free(r->base, len);
++            FreeMem(r, sizeof(*r));
++            LSO_DEBUG("reserve(%lx): no address space", (unsigned long)len);
++            lso_set_errno(LX_ENOMEM);
++            return LX_MAP_FAILED;
++        }
++        r->reserved = 1;
++        r->len = r->span = len;
++        LSO_DEBUG("reserve(%lx) -> kernel range %p", (unsigned long)len, (void *)r->base);
++    }
+     else
+     {
+         /* hand out windows aligned to their own size (up to 64 GiB) so an
+@@ -438,6 +577,8 @@ static void reserve_free(struct lso_reserve *r)
+         host.munmap((void *)r->start, r->len);
+         HostLib_Unlock();
+     }
++    else if (r->reserved)
++        reserved_free(r->start, r->len);
+     else
+     {
+         unsigned i;
+@@ -494,12 +635,22 @@ void *lso_mmap(void *addr, size_t len, int prot, int flags, int fd, int64_t off)
+                     lso_set_errno(LX_ENOMEM);
+                 return p;
+             }
+-            if (prot != LX_PROT_NONE && window_commit(r, (uintptr_t)addr, rlen) != 0)
++            if (prot != LX_PROT_NONE &&
++                (r->reserved ? reserved_commit((uintptr_t)addr, rlen)
++                             : window_commit(r, (uintptr_t)addr, rlen)) != 0)
+             {
+                 lso_set_errno(LX_ENOMEM);
+                 return LX_MAP_FAILED;
+             }
+-            window_discard(r, (uintptr_t)addr, rlen);
++            if (r->reserved)
++            {
++                if (prot == LX_PROT_NONE)
++                    reserved_access((uintptr_t)addr, rlen, 0);
++                else
++                    reserved_discard((uintptr_t)addr, rlen);
++            }
++            else
++                window_discard(r, (uintptr_t)addr, rlen);
+             LSO_DEBUG("mmap(FIXED %p, %lx) in window", addr, (unsigned long)rlen);
+             return addr;
+         }
+@@ -601,6 +752,9 @@ int lso_munmap(void *addr, size_t len)
+             host.munmap(addr, rlen);
+             HostLib_Unlock();
+         }
++        /* a trimmed end goes back; a hole keeps its address space */
++        if (!rfree && r->reserved && (a + rlen == r->start || a == r->start + r->len))
++            reserved_free(a, rlen);
+         ReleaseSemaphore(&map_lock);
+         LSO_DEBUG("munmap(%p, %lx) %s reservation", addr, (unsigned long)rlen, rfree ? "frees" : "trims");
+         if (rfree)
+@@ -666,7 +820,8 @@ int lx_mprotect(void *addr, size_t len, int prot)
+             HostLib_Unlock();
+         }
+         else if (prot != LX_PROT_NONE)
+-            ret = window_commit(r, (uintptr_t)addr, len);
++            ret = r->reserved ? reserved_commit((uintptr_t)addr, len)
++                              : window_commit(r, (uintptr_t)addr, len);
+     }
+     ReleaseSemaphore(&map_lock);
+     if (ret != 0)
+@@ -694,7 +849,12 @@ int lx_madvise(void *addr, size_t len, int advice)
+             HostLib_Unlock();
+         }
+         else if (advice == LX_MADV_DONTNEED)
+-            window_discard(r, (uintptr_t)addr, len);
++        {
++            if (r->reserved)
++                reserved_discard((uintptr_t)addr, len);
++            else
++                window_discard(r, (uintptr_t)addr, len);
++        }
+     }
+     ReleaseSemaphore(&map_lock);
+     return 0;
+@@ -719,7 +879,7 @@ static void lso_mem_exit(void)
+ 
+     ForeachNodeSafe(&reserves, r, r2)
+     {
+-        if (!r->hosted && KernelBase)
++        if (!r->hosted && !r->reserved && KernelBase)
+         {
+             unsigned i;
+             for (i = 0; i < r->nchunks; i++)

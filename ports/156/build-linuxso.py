@@ -42,7 +42,8 @@ def prepare(queue, work):
     for path in expected:
         verify(path, hashes[path.relative_to(work).as_posix()])
     print(f"Verified {len(expected)} upstream LinuxSO files", flush=True)
-    for patch in ("probe", "clang", "llvm", "wx", "dos", "glibc-data", "glibc-calls", "relr", "random"):
+    for patch in ("probe", "clang", "llvm", "wx", "dos", "glibc-data", "glibc-calls", "relr", "random",
+                  "irelative", "reserve"):
         run("git", "apply", HERE / f"linuxso-{patch}.patch", cwd=work)
     return src
 
