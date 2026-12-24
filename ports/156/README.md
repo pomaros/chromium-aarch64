@@ -1,8 +1,10 @@
 # Chromium 156 on AArch64 AROS
 
-This experimental build lives alongside the Chromium 124 baseline. Keep its
-source tree, SDK copy, output and runtime files separate. The main repository
-lock and the 124 patches do not apply here.
+This port starts from Terminills' Chromium 156 branch and adds the ARM64 parts.
+Keep its source tree, SDK copy, output and runtime files separate from other
+builds. The root `UPSTREAM.lock.json` and `patches/` belong to the older
+Chromium 124 queue and do not apply here. For a Raspberry Pi, start with
+[RASPBERRY-PI.md](RASPBERRY-PI.md).
 
 ## Inputs
 

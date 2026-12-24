@@ -22,7 +22,10 @@ python3 "$PORT/build-linuxso.py" "$out" --glibc "$GLIBC" --musl "$MUSL"
 
 Use a new output directory. The script replays just compiler/linuxso from
 the four upstream patches, verifies all 22 files against the pinned replay
-manifest and applies the local changes. The upstream kernel patch targets
+manifest and applies the local changes. Besides the archive it builds the
+probes and `LinuxSO`, a command that loads a module and calls its functions.
+Pass `--no-page-protect` for a kernel without a page protection call, see
+[Raspberry Pi](RASPBERRY-PI.md). The upstream kernel patch targets
 another runtime. The common VM kernel hook is in pomaros/aros-core commit
 721da96163. The build does not modify the SDK. After testing, install into
 the private SDK copy used by the Chromium ARM64 graph.
@@ -49,6 +52,23 @@ cp "$out/liblinuxso.a" "$SDK/lib/"
   the instruction cache and change executable pages to RX before constructors.
   Refuse a page shared by executable and writable segments. This covers the
   ELF image, with no change to the guest mmap implementation.
+
+* Resolve indirect functions (`R_AARCH64_IRELATIVE`) once the text is
+  executable, with the CPU capabilities the guest reads through getauxval.
+* Reserve large address ranges through `KrnAllocPages` with `MEMF_RESERVE` when
+  the kernel has it. Memory is attached when the guest asks for access. Other
+  kernels keep the upstream method, within the first 512 GiB on AArch64.
+
+## M1 regression, 24 December 2026
+
+The archive with all patches passed on a MacBook Air M1: `probe` with raw,
+glibc-data, glibc-calls, relr and random, `concurrent` with raw and tls-only,
+and `reject` with missing and wx. Google's Widevine module 4.10.3112.0 loaded,
+initialized and closed with `LinuxSO` in the build before `linuxso-window.patch`,
+which does not change the path this kernel takes. The kernel's 64 GiB window
+holds one such module at a time: close the browser before this test.
+libunwind prints `bad fde` lines for the small fixtures. The tests pass
+regardless.
 
 ## VM regression, 20 December 2026
 

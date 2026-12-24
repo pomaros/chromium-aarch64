@@ -43,7 +43,7 @@ def prepare(queue, work):
         verify(path, hashes[path.relative_to(work).as_posix()])
     print(f"Verified {len(expected)} upstream LinuxSO files", flush=True)
     for patch in ("probe", "clang", "llvm", "wx", "dos", "glibc-data", "glibc-calls", "relr", "random",
-                  "irelative", "reserve"):
+                  "irelative", "reserve", "window"):
         run("git", "apply", HERE / f"linuxso-{patch}.patch", cwd=work)
     return src
 
@@ -68,6 +68,8 @@ def main():
     parser.add_argument("out", type=Path, help="new output directory")
     parser.add_argument("--glibc", type=Path, help="Chromium Linux ARM64 sysroot")
     parser.add_argument("--musl", type=Path, help="LinuxHost served musl sysroot")
+    parser.add_argument("--no-page-protect", action="store_true",
+                        help="for a kernel without a page protection call, such as the Raspberry Pi's")
     a = parser.parse_args()
     out = a.out.resolve()
     sdk, tools, llvm = (Path(os.environ[k]).resolve(strict=True) for k in ("SDK", "TOOLS", "LLVM"))
@@ -75,7 +77,9 @@ def main():
     cc = llvm / "bin/clang"
     flags = [cc, "--target=aarch64-unknown-aros", f"--sysroot={sdk}", f"-B{tools}",
              "-O2", "-mcmodel=large", "-fno-pic", "-fno-pie", "-mno-outline-atomics",
-             "-nix", f"-I{src}", "-DLSO_LLVM_UNWIND", "-DLSO_PAGE_PROTECT", "-Wno-pointer-sign"]
+             "-nix", f"-I{src}", "-DLSO_LLVM_UNWIND", "-Wno-pointer-sign"]
+    if not a.no_page_protect:
+        flags.append("-DLSO_PAGE_PROTECT")
     objects = []
     for path in [src / "lso_aarch64.S", *sorted(src.glob("lso_*.c"))]:
         obj = out / (path.stem + ".o")
@@ -86,6 +90,9 @@ def main():
     for name in ("probe", "concurrent", "reject"):
         run(*flags, src / f"tests/{name}.c", out / "liblinuxso.a", "-lpthread",
             llvm / "lib/libunwind.a", "-o", out / name)
+
+    run(*flags, src / "linuxso_cli.c", out / "liblinuxso.a", "-lpthread",
+        llvm / "lib/libunwind.a", "-o", out / "LinuxSO")
 
     linux = [cc, "-O2", "-nostdlib", "-fuse-ld=lld", f"-B{llvm}/bin", "-Wl,-z,max-page-size=4096"]
     so = [*linux, "--target=aarch64-linux-gnu", "-shared", "-fPIC", "-fno-stack-protector"]

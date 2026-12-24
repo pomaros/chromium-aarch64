@@ -1,0 +1,20 @@
+diff --git a/compiler/linuxso/lso_mem.c b/compiler/linuxso/lso_mem.c
+index 75acb75..d52c6ae 100644
+--- a/compiler/linuxso/lso_mem.c
++++ b/compiler/linuxso/lso_mem.c
+@@ -70,8 +70,15 @@
+ #define LSO_CHUNK_SHIFT   21
+ #define LSO_CHUNK         (1UL << LSO_CHUNK_SHIFT)
+ #define LSO_ARENA_CHUNKS  16
++#if defined(__aarch64__)
++/* The Raspberry Pi kernel translates 39 bits (T0SZ = 25): KrnMapGlobal refuses
++   anything above 512 GiB. RAM and device windows end below 128 GiB. */
++#define LSO_WINDOW_BASE   (256UL << 30)
++#define LSO_WINDOW_LIMIT  (512UL << 30)
++#else
+ #define LSO_WINDOW_BASE   (2UL << 40)     /* 2 TiB: above the identity map and 64-bit BARs */
+ #define LSO_WINDOW_LIMIT  (64UL << 40)    /* 64 TiB: stay well inside canonical space */
++#endif
+ 
+ struct lso_mapping {
+     struct MinNode node;

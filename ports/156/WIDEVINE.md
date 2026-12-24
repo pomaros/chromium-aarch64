@@ -1,34 +1,29 @@
-# User-supplied Widevine CDM on AArch64
+# Widevine on AArch64
 
-Chromium 156 requires a matching manifest and Linux AArch64 ELF module.
-The native macOS module has a different binary format. No CDM is bundled.
-Use a distribution you are entitled to use and follow its licence terms.
+Sites with protected video need Widevine, a module that belongs to Google. Its
+licence forbids redistribution: none is included here, and none may be added to
+an image or a package. Each user fetches it from Google.
 
-## Source and layout
+## Install the current module with one command
 
-The [Raspberry Pi OS archive](https://archive.raspberrypi.com/debian/pool/main/w/widevine/)
-lists an arm64 package. On Raspberry Pi OS 64-bit, check availability with
-`apt-cache policy libwidevinecdm0:arm64`. To inspect a package without
-installing it, use an empty directory on that machine.
+`InstallWidevine` ([source](../../tools/install-widevine/InstallWidevine.c))
+runs on AROS. It asks Google's component update service, the one Chrome uses,
+for the current Linux ARM64 module, downloads it from Google (20 MB), checks
+the SHA-256 given by the service and writes the `WidevineCdm` directory. It
+needs `C:curl`. The argument is the assets directory, the one that holds
+`resources.pak`. `CHECK` prints the version on offer and changes nothing.
 
-```sh
-apt download libwidevinecdm0:arm64
-dpkg-deb -x ./libwidevinecdm0_*_arm64.deb unpacked
-find unpacked -name manifest.json -o -name libwidevinecdm.so
+```text
+Stack 1000000
+InstallWidevine ChromiumPreview:CEF
 ```
 
-For version 4.10.2662.3+1 the source files in that package are
-`opt/WidevineCdm/manifest.json` and
-`opt/WidevineCdm/gmp-widevinecdm/latest/libwidevinecdm.so`.
-Check that `file` reports a 64-bit little-endian AArch64 ELF shared object.
-Use the original manifest from the same package. Its module version 4,
-interface 10 and host 10 match the pinned Chromium headers in
-`media/cdm/api/content_decryption_module.h` and
-`media/cdm/supported_cdm_versions.h`. The ARM64 manifest parser also accepts
-the legacy `vp9.0` spelling for VP9 profile 0. Keep the vendor manifest
-unchanged. An explicit `vp09` entry retains its normal profile set.
+Restart the browser afterwards. The module is byte-identical to the one in
+Chrome for Linux ARM64, described below, and has the same requirements.
 
-Place the following tree in the host's assets directory alongside
+## Where it goes
+
+`InstallWidevine` writes this tree. By hand, place it in the host's assets directory alongside
 `resources.pak`. For the standalone layout that is beside Chrome.
 For a CEF host configured with SYS:System/CEF as its resource root,
 use SYS:System/CEF/WidevineCdm.
@@ -49,47 +44,19 @@ uses a different CPU and directory. LinuxSO provides loading on ARM64.
 Verify the manifest, module load and a licensed playback test separately.
 The switch `enable_widevine=true` alone does not establish any of these.
 
-## Extract the same package on macOS
+## What works
 
-Run this in a fresh directory on the Mac. The commands check the observed
-archive SHA-256, extract two regular files with macOS tar and leave a folder
-ready to copy. No package scripts run. The hash identifies the inspected
-2023 package. It does not establish current service support.
+On 24 December 2026 a MacBook Air M1 running PomAROS natively played the
+encrypted test stream below for its 60 seconds with this module: AVC and AAC,
+480 x 360, licence accepted, 1,500 frames, none dropped. The host ran with
+`--platform linux`. Without this option sites see an unknown system.
+`cdm-in-process.patch` lets several sites use the module at the same time. In
+single process mode Chromium runs one utility service at a time, so the
+second site waited for ever in `createMediaKeys` while the first held its keys.
+The same day Disney+ played a film on that machine, with picture and sound,
+in a subscriber's own session. Other services have not been tried.
 
-```sh
-(
-  set -eu
-  pkg=libwidevinecdm0_4.10.2662.3+1_arm64.deb
-  curl -fSL "https://archive.raspberrypi.com/debian/pool/main/w/widevine/$pkg" -o "$pkg"
-  echo "0e87823a228246f4f1c7c90ac48c5f888d0607d028ac0ffd17fe610d548f5bb3  $pkg" | shasum -a 256 -c -
-  dir=WidevineCdm/_platform_specific/linux_arm64
-  mkdir WidevineCdm
-  mkdir -p "$dir"
-  tar -xOf "$pkg" 'data.tar.*' | tar -xOf - ./opt/WidevineCdm/manifest.json >WidevineCdm/manifest.json
-  tar -xOf "$pkg" 'data.tar.*' | tar -xOf - ./opt/WidevineCdm/gmp-widevinecdm/latest/libwidevinecdm.so >"$dir/libwidevinecdm.so"
-  file "$dir/libwidevinecdm.so"
-  cat WidevineCdm/manifest.json
-)
-```
-
-## Install the current module with one command
-
-`InstallWidevine` ([source](../../tools/install-widevine/InstallWidevine.c))
-runs on AROS. It asks Google's component update service, the one Chrome uses,
-for the current Linux ARM64 module, downloads it from Google (20 MB), checks
-the SHA-256 given by the service and writes the `WidevineCdm` directory. It
-needs `C:curl`. The argument is the assets directory, the one that holds
-`resources.pak`. `CHECK` prints the version on offer and changes nothing.
-
-```text
-Stack 1000000
-InstallWidevine ChromiumPreview:CEF
-```
-
-Restart the browser afterwards. The module is byte-identical to the one in
-Chrome for Linux ARM64, described below, and has the same requirements.
-
-## Use the module of Google Chrome for Linux ARM64
+## The same module from the Chrome package
 
 Since the summer of 2026 Google publishes Chrome for Linux ARM64, and its
 package carries a current module (4.10.3112.0 in Chrome 159). It needs a
@@ -112,16 +79,6 @@ directory unchanged. Check the loader first, without the browser:
 SetEnv LINUXSO_DEBUG 1
 LinuxSO WidevineCdm/_platform_specific/linux_arm64/libwidevinecdm.so "GetCdmVersion void:InitializeCdmModule_4 void:DeinitializeCdmModule"
 ```
-
-On 24 December 2026 a MacBook Air M1 running PomAROS natively played the
-encrypted test stream below for its 60 seconds with this module: AVC and AAC,
-480 x 360, licence accepted, 1,500 frames, none dropped. The host ran with
-`--platform linux`. Without this option sites see an unknown system.
-`cdm-in-process.patch` lets several sites use the module at the same time. In
-single process mode Chromium runs one utility service at a time, so the
-second site waited for ever in `createMediaKeys` while the first held its keys.
-The same day Disney+ played a film on that machine, with picture and sound,
-in a subscriber's own session. Other services have not been tried.
 
 ## Check the resident Chromium preview
 
@@ -213,3 +170,52 @@ license update and reported 1,500 frames with 3 dropped. Two screenshots
 only that test stream. Audio output, subscription playback and the
 physical M1 still need separate tests. The RAM profile logged cache and
 LevelDB errors. Treat it as disposable.
+
+## Older module from Raspberry Pi OS
+
+The 2023 module was used for the first tests in QEMU. Prefer the current one.
+
+The [Raspberry Pi OS archive](https://archive.raspberrypi.com/debian/pool/main/w/widevine/)
+lists an arm64 package. On Raspberry Pi OS 64-bit, check availability with
+`apt-cache policy libwidevinecdm0:arm64`. To inspect a package without
+installing it, use an empty directory on that machine.
+
+```sh
+apt download libwidevinecdm0:arm64
+dpkg-deb -x ./libwidevinecdm0_*_arm64.deb unpacked
+find unpacked -name manifest.json -o -name libwidevinecdm.so
+```
+
+For version 4.10.2662.3+1 the source files in that package are
+`opt/WidevineCdm/manifest.json` and
+`opt/WidevineCdm/gmp-widevinecdm/latest/libwidevinecdm.so`.
+Check that `file` reports a 64-bit little-endian AArch64 ELF shared object.
+Use the original manifest from the same package. Its module version 4,
+interface 10 and host 10 match the pinned Chromium headers in
+`media/cdm/api/content_decryption_module.h` and
+`media/cdm/supported_cdm_versions.h`. The ARM64 manifest parser also accepts
+the legacy `vp9.0` spelling for VP9 profile 0. Keep the vendor manifest
+unchanged. An explicit `vp09` entry retains its normal profile set.
+
+## Extract the same package on macOS
+
+Run this in a fresh directory on the Mac. The commands check the observed
+archive SHA-256, extract two regular files with macOS tar and leave a folder
+ready to copy. No package scripts run. The hash identifies the inspected
+2023 package. It does not establish current service support.
+
+```sh
+(
+  set -eu
+  pkg=libwidevinecdm0_4.10.2662.3+1_arm64.deb
+  curl -fSL "https://archive.raspberrypi.com/debian/pool/main/w/widevine/$pkg" -o "$pkg"
+  echo "0e87823a228246f4f1c7c90ac48c5f888d0607d028ac0ffd17fe610d548f5bb3  $pkg" | shasum -a 256 -c -
+  dir=WidevineCdm/_platform_specific/linux_arm64
+  mkdir WidevineCdm
+  mkdir -p "$dir"
+  tar -xOf "$pkg" 'data.tar.*' | tar -xOf - ./opt/WidevineCdm/manifest.json >WidevineCdm/manifest.json
+  tar -xOf "$pkg" 'data.tar.*' | tar -xOf - ./opt/WidevineCdm/gmp-widevinecdm/latest/libwidevinecdm.so >"$dir/libwidevinecdm.so"
+  file "$dir/libwidevinecdm.so"
+  cat WidevineCdm/manifest.json
+)
+```
