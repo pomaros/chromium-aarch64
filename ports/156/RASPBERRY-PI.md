@@ -126,6 +126,10 @@ software decoder as the fallback. The decoder can return ordinary YUV 4:2:0
 frames, which is what Chromium expects. Two things need care: it returns frames
 late, and it has a limited number of buffers. Nobody has tried this.
 
+The other way in is [`videodecoder.library`](HARDWARE-VIDEO.md): Chromium opens
+it when it is there and hands it compressed packets. It knows only VP9 today, so
+a Pi needs one more codec number in it and in Chromium's decoder.
+
 The Pi 5 has no H.264 decoder, only HEVC, which few sites send to a browser.
 VP9 and AV1 stay on the CPU on every Pi. YouTube sends H.264 up to 1080p when
 the browser does not offer VP9 or AV1.

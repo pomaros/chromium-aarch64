@@ -111,6 +111,22 @@ def credentials_headers(upstream, sdk, tools, check_only):
             install(sdk / "include" / path.relative_to(dest), path.read_bytes(), check_only)
 
 
+def videodecoder_headers(sdk, tools, check_only):
+    """Generate the interface of videodecoder.library in the private browser SDK."""
+    source = HERE / "videodecoder"
+    with tempfile.TemporaryDirectory() as temp:
+        dest = Path(temp) / "include"
+        for directory in ("clib", "defines", "inline", "proto"):
+            (dest / directory).mkdir(parents=True)
+        shutil.copy(source / "videodecoder.conf", temp)
+        subprocess.run([tools.resolve() / "genmodule", "-c", "videodecoder.conf", "-d", dest,
+                        "writeincludes", "videodecoder", "library"], cwd=temp, check=True)
+        install(sdk / "include/libraries/videodecoder.h",
+                (source / "videodecoder.h").read_bytes(), check_only)
+        for path in dest.glob("*/*.h"):
+            install(sdk / "include" / path.relative_to(dest), path.read_bytes(), check_only)
+
+
 def media_args(args):
     """Derive a separate decoder profile without changing the default graph."""
     flag = "media_use_ffmpeg = false"
@@ -148,6 +164,7 @@ def main():
             git(src, "hash-object", parser_header) == git(src, "rev-parse", ":" + parser_header),
             "Restore the pinned Hunspell header " + parser_header)
     credentials_headers(upstream, a.sdk, a.tools, a.check)
+    videodecoder_headers(a.sdk, a.tools, a.check)
     for name, header in (("dragonbox", "dragonbox/dragonbox.h"), ("fxdiv", "fxdiv.h")):
         path = f"third_party/{name}/src"
         dep = src / path
@@ -170,7 +187,7 @@ def main():
                   "blink-attribute-triggers.patch",
                   "blink-no-event.patch", "blink-canvas-atom.patch",
                   "blink-animation-atoms.patch", "blink-svg-names.patch",
-                  "scale-aware.patch", "real-memory.patch"):
+                  "scale-aware.patch", "real-memory.patch", "hardware-video.patch"):
         overlay(src, patch, a.check)
     overlay(src / "third_party/ffmpeg", "ffmpeg-arm64-tables.patch", a.check)
     overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)

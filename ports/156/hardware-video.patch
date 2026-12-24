@@ -1,0 +1,366 @@
+diff --git a/media/filters/BUILD.gn b/media/filters/BUILD.gn
+index f97b5a3..9c9bd33 100644
+--- a/media/filters/BUILD.gn
++++ b/media/filters/BUILD.gn
+@@ -188,6 +188,13 @@ source_set("filters") {
+     deps += [ ":symphonia_demuxer_bridge" ]
+   }
+ 
++  if (is_aros) {
++    sources += [
++      "aros_video_decoder.cc",
++      "aros_video_decoder.h",
++    ]
++  }
++
+   if (media_use_libvpx) {
+     sources += [
+       "vpx_video_decoder.cc",
+diff --git a/media/filters/aros_video_decoder.cc b/media/filters/aros_video_decoder.cc
+new file mode 100644
+index 0000000..0ef041c
+--- /dev/null
++++ b/media/filters/aros_video_decoder.cc
+@@ -0,0 +1,257 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 John Knipper
++
++#include "media/filters/aros_video_decoder.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/logging.h"
++#include "base/task/bind_post_task.h"
++#include "base/task/thread_pool.h"
++#include "media/base/decoder_buffer.h"
++#include "media/base/video_aspect_ratio.h"
++#include "media/base/video_color_space.h"
++#include "media/base/video_decoder_config.h"
++#include "media/base/video_frame.h"
++#include "media/base/video_frame_pool.h"
++#include "third_party/libyuv/include/libyuv.h"
++
++#include <proto/exec.h>
++#include <clib/videodecoder_protos.h>
++#include <defines/videodecoder.h>
++#include <libraries/videodecoder.h>
++
++namespace media {
++namespace {
++
++constexpr int kVersion = 1;
++
++DecoderStatus::Codes StatusOf(LONG result) {
++  switch (result) {
++    case VDERR_OK:
++      return DecoderStatus::Codes::kOk;
++    case VDERR_UNSUPPORTED:
++      return DecoderStatus::Codes::kUnsupportedConfig;
++    case VDERR_DATA:
++      return DecoderStatus::Codes::kMalformedBitstream;
++    case VDERR_BUSY:
++      return DecoderStatus::Codes::kTooManyDecoders;
++    case VDERR_MEMORY:
++      return DecoderStatus::Codes::kOutOfMemory;
++    default:
++      return DecoderStatus::Codes::kPlatformDecodeFailure;
++  }
++}
++
++DecoderStatus::Codes CheckConfig(const VideoDecoderConfig& config) {
++  if (!config.IsValidConfig())
++    return DecoderStatus::Codes::kUnsupportedConfig;
++  if (config.is_encrypted())
++    return DecoderStatus::Codes::kUnsupportedEncryptionMode;
++  if (config.codec() != VideoCodec::kVP9)
++    return DecoderStatus::Codes::kUnsupportedCodec;
++  if (config.profile() != VP9PROFILE_PROFILE0)
++    return DecoderStatus::Codes::kUnsupportedProfile;
++  // The transparency of a VP9 video is a second stream beside the packets.
++  if (config.alpha_mode() != VideoDecoderConfig::AlphaMode::kIsOpaque)
++    return DecoderStatus::Codes::kUnsupportedConfig;
++  return DecoderStatus::Codes::kOk;
++}
++
++gfx::ColorSpace ColorSpaceOf(const VideoDecoderConfig& config,
++                             const VideoPicture& picture) {
++  // The container knows more than the stream, as in VpxVideoDecoder.
++  auto color_space = config.color_space_info().ToGfxColorSpace();
++  if (color_space.IsValid())
++    return color_space;
++  // Primaries and transfer that go with the matrix.
++  int primaries = 2, transfer = 2;
++  switch (picture.vp_Matrix) {
++    case 1:
++      primaries = transfer = 1;
++      break;
++    case 6:
++      primaries = transfer = 6;
++      break;
++    case 7:
++      primaries = transfer = 7;
++      break;
++    case 9:
++      primaries = 9;
++      transfer = 1;
++      break;
++  }
++  return VideoColorSpace(primaries, transfer, picture.vp_Matrix,
++                         picture.vp_FullRange
++                             ? gfx::ColorSpace::RangeID::FULL
++                             : gfx::ColorSpace::RangeID::LIMITED)
++      .ToGfxColorSpace();
++}
++
++}  // namespace
++
++class ArosVideoDecoder::Core {
++ public:
++  Core() = default;
++  Core(const Core&) = delete;
++  Core& operator=(const Core&) = delete;
++
++  ~Core() {
++    if (decoder_)
++      __CloseVideoDecoder_WB(library_, decoder_);
++    if (library_)
++      CloseLibrary(library_);
++  }
++
++  DecoderStatus Open(const VideoDecoderConfig& config, OutputCB output_cb) {
++    config_ = config;
++    output_cb_ = std::move(output_cb);
++    if (decoder_) {
++      __FlushVideoDecoder_WB(library_, decoder_);
++      return DecoderStatus::Codes::kOk;
++    }
++    if (!library_)
++      library_ = OpenLibrary(VIDEODECODERNAME, kVersion);
++    if (!library_)
++      return DecoderStatus::Codes::kUnsupportedConfig;
++    LONG result = VDERR_UNSUPPORTED;
++    decoder_ = __OpenVideoDecoder_WB(library_, VDCODEC_VP9_PROFILE0, &result);
++    if (!decoder_) {
++      LOG(INFO) << "[Chromium:AROS:VIDEO] hardware not available: " << result;
++      return StatusOf(result ? result : VDERR_UNSUPPORTED);
++    }
++    LOG(INFO) << "[Chromium:AROS:VIDEO] hardware decoding of "
++              << config.AsHumanReadableString();
++    return DecoderStatus::Codes::kOk;
++  }
++
++  DecoderStatus Decode(scoped_refptr<DecoderBuffer> buffer) {
++    if (!decoder_)
++      return DecoderStatus::Codes::kNotInitialized;
++    // Every picture has left with its packet: nothing waits for the end.
++    if (buffer->end_of_stream())
++      return DecoderStatus::Codes::kOk;
++    if (buffer->decrypt_config())
++      return DecoderStatus::Codes::kUnsupportedEncryptionMode;
++    timestamp_ = buffer->timestamp();
++    const auto data = base::span(*buffer);
++    const LONG result = __DecodeVideoPacket_WB(
++        library_, decoder_, data.data(), data.size(), &Core::Show, this);
++    // One packet shows one picture, the last, whatever a superframe holds.
++    auto frame = std::exchange(frame_, nullptr);
++    if (result) {
++      LOG(ERROR) << "[Chromium:AROS:VIDEO] " << result << " "
++                 << reinterpret_cast<const char*>(
++                        __VideoDecoderReason_WB(library_, decoder_));
++      return StatusOf(result);
++    }
++    if (frame)
++      output_cb_.Run(std::move(frame));
++    return DecoderStatus::Codes::kOk;
++  }
++
++  void Flush() {
++    if (decoder_)
++      __FlushVideoDecoder_WB(library_, decoder_);
++  }
++
++ private:
++  static BOOL Show(APTR user, const VideoPicture* picture) {
++    return static_cast<Core*>(user)->Copy(*picture);
++  }
++
++  bool Copy(const VideoPicture& picture) {
++    const int width = picture.vp_Width, height = picture.vp_Height;
++    const gfx::Rect visible(width, height);
++    const gfx::Size coded((width + 1) & ~1, (height + 1) & ~1);
++    frame_ = pool_.CreateFrame(PIXEL_FORMAT_NV12, coded, visible,
++                               config_.aspect_ratio().GetNaturalSize(visible),
++                               timestamp_);
++    if (!frame_)
++      return false;
++    libyuv::CopyPlane(picture.vp_Luma, picture.vp_Pitch,
++                      frame_->GetWritableVisibleData(VideoFrame::Plane::kY),
++                      frame_->stride(VideoFrame::Plane::kY), width, height);
++    libyuv::CopyPlane(picture.vp_Chroma, picture.vp_Pitch,
++                      frame_->GetWritableVisibleData(VideoFrame::Plane::kUV),
++                      frame_->stride(VideoFrame::Plane::kUV), coded.width(),
++                      coded.height() / 2);
++    frame_->set_color_space(ColorSpaceOf(config_, picture));
++    frame_->metadata().power_efficient = true;
++    return true;
++  }
++
++  Library* library_ = nullptr;
++  APTR decoder_ = nullptr;
++  VideoDecoderConfig config_;
++  OutputCB output_cb_;
++  VideoFramePool pool_;
++  base::TimeDelta timestamp_;
++  scoped_refptr<VideoFrame> frame_;
++};
++
++ArosVideoDecoder::ArosVideoDecoder() = default;
++ArosVideoDecoder::~ArosVideoDecoder() = default;
++
++bool ArosVideoDecoder::IsPlatformDecoder() const {
++  return true;
++}
++
++VideoDecoderType ArosVideoDecoder::GetDecoderType() const {
++  return VideoDecoderType::kUnknown;
++}
++
++int ArosVideoDecoder::GetMaxDecodeRequests() const {
++  // The next packet waits on the thread while the hardware has this one.
++  return 2;
++}
++
++void ArosVideoDecoder::Initialize(const VideoDecoderConfig& config,
++                                  bool,
++                                  CdmContext*,
++                                  InitCB init_cb,
++                                  const OutputCB& output_cb,
++                                  const WaitingCB&) {
++  auto done = base::BindPostTaskToCurrentDefault(std::move(init_cb));
++  if (const auto code = CheckConfig(config);
++      code != DecoderStatus::Codes::kOk) {
++    core_.Reset();
++    std::move(done).Run(code);
++    return;
++  }
++  if (!core_) {
++    core_ = base::SequenceBound<Core>(
++        base::ThreadPool::CreateSingleThreadTaskRunner(
++            {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
++             base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
++            base::SingleThreadTaskRunnerThreadMode::DEDICATED));
++  }
++  core_.AsyncCall(&Core::Open)
++      .WithArgs(config, base::BindPostTaskToCurrentDefault(output_cb))
++      .Then(std::move(done));
++}
++
++void ArosVideoDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
++                              DecodeCB decode_cb) {
++  auto done = base::BindPostTaskToCurrentDefault(std::move(decode_cb));
++  if (!core_) {
++    std::move(done).Run(DecoderStatus::Codes::kNotInitialized);
++    return;
++  }
++  core_.AsyncCall(&Core::Decode)
++      .WithArgs(std::move(buffer))
++      .Then(std::move(done));
++}
++
++void ArosVideoDecoder::Reset(base::OnceClosure closure) {
++  auto done = base::BindPostTaskToCurrentDefault(std::move(closure));
++  if (!core_) {
++    std::move(done).Run();
++    return;
++  }
++  // Runs after the packets already given, so no picture follows the closure.
++  core_.AsyncCall(&Core::Flush).Then(std::move(done));
++}
++
++}  // namespace media
+diff --git a/media/filters/aros_video_decoder.h b/media/filters/aros_video_decoder.h
+new file mode 100644
+index 0000000..fb02e4f
+--- /dev/null
++++ b/media/filters/aros_video_decoder.h
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 John Knipper
++
++#ifndef MEDIA_FILTERS_AROS_VIDEO_DECODER_H_
++#define MEDIA_FILTERS_AROS_VIDEO_DECODER_H_
++
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/threading/sequence_bound.h"
++#include "media/base/media_export.h"
++#include "media/base/video_decoder.h"
++
++namespace media {
++
++// Decodes on the machine's own hardware through videodecoder.library. A
++// machine without the library, a stream the hardware cannot take, or hardware
++// that already serves another video fail in Initialize(), and the decoder
++// selector goes on with the software decoders.
++class MEDIA_EXPORT ArosVideoDecoder final : public VideoDecoder {
++ public:
++  ArosVideoDecoder();
++  ~ArosVideoDecoder() override;
++
++  // VideoDecoder:
++  bool IsPlatformDecoder() const override;
++  VideoDecoderType GetDecoderType() const override;
++  void Initialize(const VideoDecoderConfig& config,
++                  bool low_delay,
++                  CdmContext* cdm_context,
++                  InitCB init_cb,
++                  const OutputCB& output_cb,
++                  const WaitingCB& waiting_cb) override;
++  void Decode(scoped_refptr<DecoderBuffer> buffer, DecodeCB decode_cb) override;
++  void Reset(base::OnceClosure closure) override;
++  int GetMaxDecodeRequests() const override;
++
++ private:
++  // Lives on one thread of its own: the library wants every call for a
++  // decoder from the task that opened it, and the calls wait for the hardware.
++  class Core;
++
++  base::SequenceBound<Core> core_;
++  base::WeakPtrFactory<ArosVideoDecoder> weak_factory_{this};
++};
++
++}  // namespace media
++
++#endif  // MEDIA_FILTERS_AROS_VIDEO_DECODER_H_
+diff --git a/media/renderers/default_decoder_factory.cc b/media/renderers/default_decoder_factory.cc
+index d3b2fa7..289e38b 100644
+--- a/media/renderers/default_decoder_factory.cc
++++ b/media/renderers/default_decoder_factory.cc
+@@ -42,6 +42,10 @@
+ #include "media/filters/ffmpeg_video_decoder.h"
+ #endif
+ 
++#if BUILDFLAG(IS_AROS)
++#include "media/filters/aros_video_decoder.h"
++#endif
++
+ #if BUILDFLAG(ENABLE_LIBVPX)
+ #include "media/filters/vpx_video_decoder.h"
+ #endif
+@@ -144,6 +148,14 @@ void DefaultDecoderFactory::CreateVideoDecoders(
+   }
+ #endif
+ 
++#if BUILDFLAG(IS_AROS)
++  // The machine's own decoder. It declines what it cannot take.
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "disable-accelerated-video-decode")) {
++    video_decoders->push_back(std::make_unique<ArosVideoDecoder>());
++  }
++#endif
++
+   // Prefer an external decoder since one will only exist if it is hardware
+   // accelerated.
+   if (external_decoder_factory_ && gpu_factories &&

@@ -1,0 +1,55 @@
+# Video hardware
+
+Chromium decodes VP9 on the machine's own video hardware through
+`videodecoder.library`. The library belongs to the system, not to Chromium: each
+machine brings its own, and any program can use it. This repository has the
+interface and Chromium's side of it, not a library for a particular machine.
+
+- [videodecoder.h](videodecoder/videodecoder.h) and
+  [videodecoder.conf](videodecoder/videodecoder.conf): the interface, five calls.
+- `hardware-video.patch`: `ArosVideoDecoder` in Chromium's `media/filters`.
+
+## What Chromium does with it
+
+Chromium asks for the hardware when a video starts. It goes on with its software
+decoder, without a message to the user, when
+
+- there is no library;
+- the library declines the stream or the hardware is busy;
+- the video is lower than 360 lines, where Chromium prefers software;
+- the first picture fails.
+
+`--disable-accelerated-video-decode` turns the hardware off.
+
+The decoder has a thread of its own, because the library wants every call from
+the task that opened it and a call returns when the picture is ready. A picture
+is copied once into a Chromium frame.
+
+## Write a library for another machine
+
+`DecodeVideoPacket` gets one packet as the container has it. For VP9 that can be
+a superframe with hidden pictures. Call `show` for each picture to display,
+before returning, with a linear NV12 image. Return a result and never wait
+without a limit: Chromium waits with you.
+
+Refuse in `OpenVideoDecoder` what the hardware cannot do at all, and return
+`VDERR_UNSUPPORTED` or `VDERR_DATA` at the first packet for a stream that turns
+out not to fit.
+
+Compare every picture with a software decoder before trying a browser. The
+[VP9 test vectors](https://storage.googleapis.com/downloads.webmproject.org/test/vpx/)
+cover resizing, hidden pictures, tiles and damaged order.
+
+## Measured on an M1
+
+Big Buck Bunny, 60 frames per second, 14 seconds in a window, 24 December 2026.
+Processor use is the whole system, 100 % is one core.
+
+| | Hardware | Dropped | Software | Dropped |
+| --- | ---: | ---: | ---: | ---: |
+| 1280x720 | 26 % | 4 | 48 % | 1 |
+| 1920x1080 | 41 % | 1 | 84 % | 1 |
+| 3840x2160 | 67 % | 2 | 335 % | 17 |
+
+About 850 pictures each. The library gives the same pictures as libvpx, bit for
+bit, on these three files and on 30 of libvpx's test vectors.

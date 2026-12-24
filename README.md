@@ -18,9 +18,9 @@ On a MacBook Air M1 running PomAROS, as of 24 December 2026:
 | Browsing | Works. Chromium 156.0.8078.96, native, with a profile kept on disk |
 | Page drawing and WebGL | Work on the GPU, through ANGLE and Vulkan |
 | JavaScript and WebAssembly | Compiled to machine code where the kernel offers executable pages, interpreted elsewhere (then without WebAssembly) |
-| Video and sound | Work: VP8, VP9, H.264 and AAC, YouTube included (H.264 and AAC need the [media build](ports/156/README.md#optional-avc-and-aac-build)). **Decoding is done by the CPU** |
+| Video and sound | Work: VP8, VP9, H.264 and AAC, YouTube included (H.264 and AAC need the [media build](ports/156/README.md#optional-avc-and-aac-build)). VP9 is decoded by the video hardware where there is a [`videodecoder.library`](ports/156/HARDWARE-VIDEO.md), everything else by the CPU |
 | Protected video | Works with Google's Widevine module. Disney+ plays a film. The module decodes on the CPU too |
-| Hardware video decoding | Not yet. Only test streams have gone through the M1's decoder |
+| Hardware video decoding | VP9 on the M1, up to 4K at 60 frames per second, YouTube included. H.264 not yet |
 | AV1, HEVC | Not available |
 | Safety | One process and no sandbox: a test build, not a browser for daily use |
 
@@ -35,6 +35,7 @@ No binary is published here.
 | --- | --- |
 | [ports/156](ports/156/README.md) | The Chromium 156 port: patches, build steps, checks |
 | [ports/156/RASPBERRY-PI.md](ports/156/RASPBERRY-PI.md) | For a Raspberry Pi build made from Terminills' sources |
+| [ports/156/HARDWARE-VIDEO.md](ports/156/HARDWARE-VIDEO.md) | Video hardware: the library Chromium looks for, and how to write one for another machine |
 | [ports/156/WIDEVINE.md](ports/156/WIDEVINE.md) | Protected video, and `InstallWidevine`, which fetches the module from Google |
 | [ports/156/LINUXSO.md](ports/156/LINUXSO.md) | The loader for Linux shared objects that Widevine needs |
 | [ports/156/NATIVE-LINK.md](ports/156/NATIVE-LINK.md) | Final link and packaging of the AROS modules |
