@@ -72,6 +72,23 @@ ready to copy. No package scripts run. The hash identifies the inspected
 )
 ```
 
+## Install the current module with one command
+
+`InstallWidevine` ([source](../../tools/install-widevine/InstallWidevine.c))
+runs on AROS. It asks Google's component update service, the one Chrome uses,
+for the current Linux ARM64 module, downloads it from Google (20 MB), checks
+the SHA-256 given by the service and writes the `WidevineCdm` directory. It
+needs `C:curl`. The argument is the assets directory, the one that holds
+`resources.pak`. `CHECK` prints the version on offer and changes nothing.
+
+```text
+Stack 1000000
+InstallWidevine ChromiumPreview:CEF
+```
+
+Restart the browser afterwards. The module is byte-identical to the one in
+Chrome for Linux ARM64, described below, and has the same requirements.
+
 ## Use the module of Google Chrome for Linux ARM64
 
 Since the summer of 2026 Google publishes Chrome for Linux ARM64, and its
@@ -103,8 +120,8 @@ encrypted test stream below for its 60 seconds with this module: AVC and AAC,
 `cdm-in-process.patch` lets several sites use the module at the same time. In
 single process mode Chromium runs one utility service at a time, so the
 second site waited for ever in `createMediaKeys` while the first held its keys.
-The stream tests the module and the licence exchange. Whether a commercial
-service accepts this browser has to be tried with an account of that service.
+The same day Disney+ played a film on that machine, with picture and sound,
+in a subscriber's own session. Other services have not been tried.
 
 ## Check the resident Chromium preview
 

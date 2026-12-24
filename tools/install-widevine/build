@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 John Knipper
+# build CROSSTOOLS SDK OUT -- SDK is the directory that holds AROS/Developer and the host tools
+set -eu
+[ $# = 3 ] || { echo "usage: build CROSSTOOLS SDK OUT" >&2; exit 2; }
+COMPILER_PATH=$2/bin/darwin-aarch64/tools:$1/bin
+export COMPILER_PATH
+exec "$1/bin/clang" --target=aarch64-unknown-aros --sysroot="$2/bin/apple-aarch64/AROS/Developer" \
+  -mcmodel=large -fno-pic -fno-pie -O2 -Wall -Wextra -Wno-pointer-sign -L"$1/lib/generic" \
+  "$(dirname "$0")/InstallWidevine.c" -o "$3"
