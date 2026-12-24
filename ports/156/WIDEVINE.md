@@ -100,6 +100,9 @@ On 24 December 2026 a MacBook Air M1 running PomAROS natively played the
 encrypted test stream below for its 60 seconds with this module: AVC and AAC,
 480 x 360, licence accepted, 1,500 frames, none dropped. The host ran with
 `--platform linux`. Without this option sites see an unknown system.
+`cdm-in-process.patch` lets several sites use the module at the same time. In
+single process mode Chromium runs one utility service at a time, so the
+second site waited for ever in `createMediaKeys` while the first held its keys.
 The stream tests the module and the licence exchange. Whether a commercial
 service accepts this browser has to be tried with an account of that service.
 

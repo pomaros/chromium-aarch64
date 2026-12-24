@@ -1,0 +1,128 @@
+--- a/content/browser/media/service_factory.cc
++++ b/content/browser/media/service_factory.cc
+@@ -24,6 +24,17 @@
+ #include "media/mojo/mojom/cdm_service.mojom.h"
+ #include "mojo/public/cpp/bindings/remote_set.h"
+ 
++#if BUILDFLAG(IS_AROS) && BUILDFLAG(ENABLE_LIBRARY_CDMS)
++#include "base/no_destructor.h"
++#include "base/threading/sequence_bound.h"
++#include "base/threading/thread.h"
++#include "content/public/browser/render_process_host.h"
++#include "media/cdm/cdm_adapter_factory.h"           // nogncheck
++#include "media/cdm/cdm_module.h"                    // nogncheck
++#include "media/mojo/services/cdm_service.h"         // nogncheck
++#include "media/mojo/services/mojo_cdm_helper.h"     // nogncheck
++#endif
++
+ #if BUILDFLAG(IS_MAC)
+ #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+ #include "sandbox/mac/seatbelt_extension.h"
+@@ -213,10 +224,89 @@
+   return slot.GetOrCreateValue();
+ }
+ 
++#if BUILDFLAG(IS_AROS) && BUILDFLAG(ENABLE_LIBRARY_CDMS)
++// Single process mode has one utility thread at a time (see
++// in_process_utility_thread.cc) and one CdmModule. A CDM service keeps its
++// utility process for as long as a site holds MediaKeys, so the service of a
++// second site, and any other utility service, would wait for the first site to
++// let go. Run the services of every site on one thread of their own instead.
++class InProcessCdmServiceClient final : public media::CdmService::Client {
++ public:
++  void EnsureSandboxed() override {}
++
++  std::unique_ptr<media::CdmFactory> CreateCdmFactory(
++      media::mojom::FrameInterfaceFactory* frame_interfaces) override {
++    return std::make_unique<media::CdmAdapterFactory>(base::BindRepeating(
++        [](media::mojom::FrameInterfaceFactory* interfaces)
++            -> std::unique_ptr<media::CdmAuxiliaryHelper> {
++          return std::make_unique<media::MojoCdmHelper>(interfaces);
++        },
++        frame_interfaces));
++  }
++
++#if BUILDFLAG(ENABLE_CDM_HOST_VERIFICATION)
++  void AddCdmHostFilePaths(std::vector<media::CdmHostFilePath>*) override {}
++#endif
++};
++
++// Lives on the CDM thread.
++class InProcessCdmService {
++ public:
++  InProcessCdmService(const base::FilePath& cdm_path,
++                      mojo::PendingReceiver<media::mojom::CdmService> receiver) {
++    // The module is loaded once, for the life of the process. The process can
++    // hold one module only: the receiver of another one is dropped, which
++    // fails the request at once.
++    static base::NoDestructor<base::FilePath> loaded_path;
++    if (loaded_path->empty()) {
++      *loaded_path = cdm_path;
++      auto* module = media::CdmModule::GetInstance();
++#if BUILDFLAG(ENABLE_CDM_HOST_VERIFICATION)
++      const bool success = module->Initialize(cdm_path, {});
++#else
++      const bool success = module->Initialize(cdm_path);
++#endif
++      if (success) {
++        module->InitializeCdmModule();
++      }
++    } else if (*loaded_path != cdm_path) {
++      LOG(ERROR) << "[Chromium:AROS:CDM] another module is loaded: "
++                 << loaded_path->value();
++      return;
++    }
++    // Without a module the service still answers: creating a CDM fails.
++    service_ = std::make_unique<media::CdmService>(
++        std::make_unique<InProcessCdmServiceClient>(), std::move(receiver));
++  }
++
++ private:
++  std::unique_ptr<media::CdmService> service_;
++};
++
++scoped_refptr<base::SequencedTaskRunner> InProcessCdmTaskRunner() {
++  static base::NoDestructor<base::Thread> thread("CdmService");
++  if (!thread->IsRunning()) {
++    CHECK(thread->Start());
++  }
++  return thread->task_runner();
++}
++
++using InProcessCdmServices =
++    std::map<ServiceKey, base::SequenceBound<InProcessCdmService>>;
++
++InProcessCdmServices& GetInProcessCdmServices() {
++  static base::SequenceLocalStorageSlot<InProcessCdmServices> slot;
++  return slot.GetOrCreateValue();
++}
++#endif  // BUILDFLAG(IS_AROS) && BUILDFLAG(ENABLE_LIBRARY_CDMS)
++
+ // Erases the service instance identified by `key`.
+ template <typename T>
+ void EraseCdmService(const ServiceKey& key) {
+   DVLOG(2) << __func__ << ": key=" << key;
++#if BUILDFLAG(IS_AROS) && BUILDFLAG(ENABLE_LIBRARY_CDMS)
++  GetInProcessCdmServices().erase(key);
++#endif
+   GetServiceMap<T>().EraseRemote(key);
+ }
+ 
+@@ -244,6 +334,17 @@
+   auto& broker_service_pair = GetServiceMap<T>().GetOrCreateRemote(key);
+   auto& broker_remote = broker_service_pair.first;
+   auto& remote = broker_service_pair.second;
++#if BUILDFLAG(IS_AROS) && BUILDFLAG(ENABLE_LIBRARY_CDMS)
++  if (!remote && RenderProcessHost::run_renderer_in_process()) {
++    GetInProcessCdmServices().insert_or_assign(
++        key, base::SequenceBound<InProcessCdmService>(
++                 InProcessCdmTaskRunner(), cdm_path,
++                 remote.BindNewPipeAndPassReceiver()));
++    remote.set_disconnect_handler(base::BindOnce(&EraseCdmService<T>, key));
++    remote.set_idle_handler(kServiceIdleTimeout,
++                            base::BindRepeating(EraseCdmService<T>, key));
++  }
++#endif
+   if (!remote) {
+     ServiceProcessHost::Options options;
+     options.WithDisplayName(display_name);

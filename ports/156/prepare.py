@@ -163,7 +163,7 @@ def main():
                   "aros-bindgen.patch", "farmhash-arm64.patch", "origin-comparison.patch",
                   "optional-fallbacks.patch", "xr-transform.patch",
                   "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch",
-                  "widevine-arm64.patch", "cdm-vp9-profile0.patch", "standalone-profiler.patch",
+                  "widevine-arm64.patch", "cdm-in-process.patch", "cdm-vp9-profile0.patch", "standalone-profiler.patch",
                   "ozone-shortcuts.patch", "ozone-keymap.patch",
                   "pa-window.patch", "message-pump-wakeup.patch", "angle-passthrough.patch",
                   "blink-tag-factory.patch", "blink-element-types.patch",
