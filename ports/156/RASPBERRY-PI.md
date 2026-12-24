@@ -106,4 +106,33 @@ Then start the browser host with `--platform linux`. Without it sites see an
 unknown system and refuse. The [encrypted test stream](WIDEVINE.md#play-the-encrypted-test-stream)
 needs no account. Try a commercial service last.
 
+## Drawing and video decoding
+
+Expect both on the CPU at first. The browser host looks for a Vulkan device and
+draws in software when there is none. `--software-rendering` forces that.
+
+Video is the interesting part, because AROS already decodes on the Pi's own
+hardware, thanks to Bo Ståle Kopperud's work:
+
+- Pi 1 to 4: H.264 and others through the VideoCore firmware. AROS has
+  `libmmal`, and the FFmpeg in AROS contrib has the `h264_mmal` decoder.
+- Pi 4 and 5: HEVC, in the Pi graphics driver (`vcgfx`).
+
+Chromium decodes H.264 with FFmpeg as well, but with its own copy, and it asks
+for the default software decoder: `avcodec_find_decoder` in
+`media/filters/ffmpeg_video_decoder.cc`. **The lead to follow on a Pi 4** is to
+build Chromium's FFmpeg with `h264_mmal` and choose it by name there, with the
+software decoder as the fallback. The decoder can return ordinary YUV 4:2:0
+frames, which is what Chromium expects. Two things need care: it returns frames
+late, and it has a limited number of buffers. Nobody has tried this.
+
+The Pi 5 has no H.264 decoder, only HEVC, which few sites send to a browser.
+VP9 and AV1 stay on the CPU on every Pi. YouTube sends H.264 up to 1080p when
+the browser does not offer VP9 or AV1.
+
+This does not help protected video: the Widevine module decrypts and decodes by
+itself and returns finished frames.
+
+## Tell us
+
 Results from a Pi, good or bad, are welcome as an issue in this repository.

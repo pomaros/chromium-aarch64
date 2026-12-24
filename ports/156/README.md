@@ -23,86 +23,49 @@ Chromium 124 queue and do not apply here. For a Raspberry Pi, start with
   Use the Node, TypeScript, Rust source and other DEPS inputs matching this
   Chromium checkout, including its generated LASTCHANGE files.
 
-## Prepared workspace
+## Prepare the workspace
 
-Run from the private build root. Set PORT to this directory, LLVM to the AROS
-toolchain root, L to the local dependency directory containing clang156,
-and GN to the host executable. Export these variables and SDK, TOOLS, CORE.
-Use absolute paths without spaces. Place the queue export at queues, the
-aros-web checkout at aros-web and the Chromium checkout at src. For each
-snapshot repository, check out its exact base and apply its patch with
-`git apply --index`. Mount the other checkouts at their paths under src.
-Keep these changes staged and the local overlays unstaged. Populate
-`src/third_party/dragonbox/src` from its DEPS gitlink before preparation.
-V8 conversions.cc includes it directly on both host and target.
-Populate `src/third_party/fxdiv/src` from its DEPS gitlink for pthreadpool.
-For Dawn, unpack the CIPD package `infra/3pp/tools/go/mac-arm64` at
-`version:3@1.26.6` into `src/third_party/dawn/tools/golang/mac-arm64`.
-The Dawn script resolves the Go command directory against the same physical
-checkout as its module root. FarmHash uses Clang's byte-swap builtins
-with the AROS ARM64 little-endian configuration.
-The base overlay uses the C++20 constexpr iterator form of iota and the
-actual timeval seconds type for saturation and the maximum time sentinel.
-On this SDK tv_sec is unsigned and time_t is signed.
-Install the pinned TypeScript distribution directly under
-`src/third_party/typescript/mac-arm64/src`. A symlink to a different
-volume makes the compiler report external paths for its own lib.*.d.ts
-files, which fail Chromium's dependency checks.
-The Dawn generator compares resolved paths for imported Python modules
-and declared inputs. This keeps its dependency checks active when Dawn
-is symlinked from another volume.
-For a symlinked DevTools checkout use a dedicated copy of the pinned
-dependency. The esbuild overlay preserves source paths so the plugin can
-find generated locales.js under the matching Chromium output directory.
-Skia looks up SkUserConfig.h from the Chromium include root so that a
-symlinked third_party/skia can live on another volume. Vector icon
-painting passes an explicit SkPoint to optional::value_or because the
-SDK libc++ cannot deduce a type from a brace initializer.
-For the same reason the raster decoder checks for absent or empty spans
-directly and the sign-in test helper supplies an explicit empty byte vector. The V8 overlay
-limits the sanitizer callback headers to the Linux crash handler that uses
-them. The AROS compiler keeps its sanitizer trap flags.
-The bindgen overlay specifies the same target triple as the compiler.
-Otherwise a Mac build can emit Mach-O link names in the Rust bindings
-for the ELF allocator. Use the AROS SDK headers for those bindings.
-Bindgen also needs the pinned Clang resource include directory for
-stdarg.h when parsing dav1d and BoringSSL. The origin comparison overlay
-compares the sole CSPSource member explicitly to avoid a Clang 20 crash
-on the out-of-line defaulted equality operator.
-The WebXR overlay defines the XRRigidTransform destructor in its .cc file,
-where gfx::Transform is complete when libc++ instantiates the deleter.
-Autofill, service workers and the profile network service spell out their
-optional fallback types for the SDK's libc++.
-WebID reads the nested federation entity through a const pointer while
-the page owns it. This avoids cloning the entire metadata tree, which
-would instantiate Mojo cloning for libc++ vector<bool> proxy references.
+The scripts expect a Mac with Apple silicon as the build host. On another host,
+use Terminills' own build instructions and add the patches you need from here,
+as the [Raspberry Pi page](RASPBERRY-PI.md) does.
 
-For a sparse source tree, include the policy YAML files under
-`components/policy/resources/templates`, UI assets under `ui/resources`
-and `ui/webui/resources`, and the D3 and Polymer bundles referenced in
-generated WebUI GRIT parts. Follow component GRIT references outside the
-resources directory too, including `components/local_state` and the HTML,
-scripts, models and styles in `components/dom_distiller/core`.
-Keep the `.hxx` headers under `third_party/hunspell/src/hunspell` with the
-spell checker sources and include `third_party/hunspell/src/parsers/textparser.hxx`.
-Include the bundled scripts from `third_party/readability/modded_src`
-and audio files in `components/neterror/resources/sounds`. Ninja discovers
-some of these inputs only after the first successful resource generation.
+1. Create an empty directory for the build and work from there. Use absolute
+   paths without spaces.
+2. Export these variables:
 
-The browser overlay reads the numeric thread ID through `PlatformThreadId::raw()`
-and uses PartitionAlloc’s own generated build flags for V8 heap ownership.
-Preparation generates the Credentials interface from the pinned queue with
-the matching `genmodule` and installs only the headers in the private SDK.
-The target needs a compatible `credentials.library` and a usable keyring
-for encrypted storage. The headers alone do not provide that service.
+   | Variable | Points to |
+   | --- | --- |
+   | `PORT` | this directory (`ports/156`) |
+   | `LLVM` | the AROS LLVM toolchain |
+   | `L` | a directory with local dependencies, `clang156` among them |
+   | `GN` | the `gn` executable of the host |
+   | `SDK`, `TOOLS` | the AROS Developer directory and the host tools of the same build |
+   | `CORE` | a checkout of pomaros/aros-core |
 
-The browser uses Chromium's per-platform defaults for Ozone and Aura.
-This enables both on AROS while keeping them out of the macOS host tools.
-Host precompiled headers are disabled because this toolchain treats the
-C++ header invocation with a module name as a module interface.
-V8 declares its constant-initialized trap guard with constinit so Clang
-can omit the optional TLS initializer lookup through the GOT. The native
-AROS loader rejects GOT relocations in relocatable programs.
+3. Put the sources in place:
+
+   | Directory | Content |
+   | --- | --- |
+   | `queues` | Terminills' chromium-aros-patches |
+   | `aros-web` | Terminills' aros-web |
+   | `src` | Chromium |
+
+4. For each repository in `queues/upgrade/156/snapshot/PINS`, check out the base
+   revision named there and apply its patch with `git apply --index`. Leave these
+   changes staged. `prepare.py` adds ours unstaged on top, so the two stay apart.
+5. Add the dependencies that Chromium's own tools would have fetched:
+   - `src/third_party/dragonbox/src` and `src/third_party/fxdiv/src`, from the
+     revisions in DEPS.
+   - Go for Dawn: the CIPD package `infra/3pp/tools/go/mac-arm64` at
+     `version:3@1.26.6`, in `src/third_party/dawn/tools/golang/mac-arm64`.
+   - The pinned TypeScript, directly in `src/third_party/typescript/mac-arm64/src`.
+     A symlink to another volume does not work here.
+   - If DevTools is a symlink, a copy of the pinned checkout used for nothing else.
+6. Run the commands below. `prepare.py` checks every revision and digest first
+   and stops on the first difference.
+
+If you work with a sparse Chromium checkout, read
+[the files that are easy to miss](#files-a-sparse-checkout-needs) first.
 
 ```sh
 python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
@@ -189,6 +152,47 @@ The ARM64 transform code loads a relocatable pointer to the mutable FFT
 tables because DOS can place BSS independently from the instruction pages.
 The profile keeps NEON enabled and does not include a CDM. Review codec
 distribution rights before sharing a build.
+
+## Why the patches exist
+
+Most of them adapt Chromium to the SDK's libc++ and to Clang 20.
+
+| Area | Reason |
+| --- | --- |
+| Dawn | Its scripts compare resolved paths, so that a checkout reached through a symlink keeps its dependency checks |
+| FarmHash | Uses Clang's byte-swap builtins, little-endian ARM64 |
+| base | C++20 constexpr iterator form of `iota`, and the real type of `timeval` seconds: `tv_sec` is unsigned here and `time_t` is signed |
+| Skia | Finds `SkUserConfig.h` from the Chromium include root, for a symlinked checkout. Vector icons pass an explicit `SkPoint`, because libc++ cannot deduce it |
+| Raster decoder, sign-in, autofill, service workers, profile network service | Spell out optional and empty fallback types for libc++ |
+| DevTools | Keeps source paths, so that the bundler finds the generated `locales.js` |
+| V8 | Sanitizer callback headers only in the Linux crash handler that uses them. The trap guard is `constinit`, which avoids a GOT lookup that the AROS loader rejects |
+| bindgen | Same target as the compiler. Otherwise a Mac build writes Mach-O names into the Rust bindings. It also needs the pinned Clang resource directory for `stdarg.h` |
+| CSP origin comparison | Avoids a Clang 20 crash |
+| WebXR | Destructor in the .cc file, where `gfx::Transform` is complete |
+| WebID | Reads the nested entity through a pointer instead of cloning the tree |
+| Browser | Reads the thread number through `PlatformThreadId::raw()`, and uses PartitionAlloc's own build flags for V8 heap ownership |
+| Host tools | No precompiled headers: this toolchain takes the C++ header call for a module |
+
+Ozone and Aura follow Chromium's defaults for each platform, which turns them on
+for AROS and leaves them off in the Mac host tools.
+
+`prepare.py` generates the Credentials interface from the queue and installs its
+headers in the private SDK. Encrypted storage also needs `credentials.library`
+and a usable keyring on AROS.
+
+## Files a sparse checkout needs
+
+- The policy YAML files under `components/policy/resources/templates`.
+- UI files under `ui/resources` and `ui/webui/resources`, with the D3 and Polymer
+  bundles named in the generated WebUI GRIT parts.
+- Component GRIT references outside the resources directory, among them
+  `components/local_state` and the HTML, scripts, models and styles in
+  `components/dom_distiller/core`.
+- The `.hxx` headers under `third_party/hunspell/src/hunspell`, and
+  `third_party/hunspell/src/parsers/textparser.hxx`.
+- `third_party/readability/modded_src` and `components/neterror/resources/sounds`.
+
+Ninja finds some of these only after the first successful resource step.
 
 ## Runtime checks
 

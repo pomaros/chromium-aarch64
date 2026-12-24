@@ -9,19 +9,24 @@ and [aros-web](https://github.com/terminills/aros-web), which bring Chromium,
 V8 and CEF to AROS, and adds what ARM64 needed on top. Many thanks to Terminills
 for this work and for publishing it. Without it there would be nothing here.
 
-## Where it is
+## How far it goes
 
-| | State on 24 December 2026 |
+On a MacBook Air M1 running PomAROS, as of 24 December 2026:
+
+| | |
 | --- | --- |
-| Browser | Chromium 156.0.8078.96 runs natively on a MacBook Air M1 under PomAROS |
-| Graphics | Page drawing and WebGL on the GPU, through ANGLE and Vulkan |
-| Video and sound | YouTube plays with sound. All decoding is done by the CPU |
-| Protected video | Google's Widevine module loads. Disney+ plays a film |
-| QEMU | Runs in an ARM64 virtual machine, drawn by the CPU |
-| Raspberry Pi | Not tried here. [What to take and what to change](ports/156/RASPBERRY-PI.md) |
+| Browsing | Works. Chromium 156.0.8078.96, native, with a profile kept on disk |
+| Page drawing and WebGL | Work on the GPU, through ANGLE and Vulkan |
+| Video and sound | Work: VP8, VP9, H.264 and AAC, YouTube included (H.264 and AAC need the [media build](ports/156/README.md#optional-avc-and-aac-build)). **Decoding is done by the CPU** |
+| Protected video | Works with Google's Widevine module. Disney+ plays a film. The module decodes on the CPU too |
+| Hardware video decoding | Not yet. Only test streams have gone through the M1's decoder |
+| AV1, HEVC | Not available |
+| Safety | One process and no sandbox: a test build, not a browser for daily use |
 
-It is a test build, not a release: the browser runs in a single process and
-without a sandbox. No binary is published here.
+An ARM64 virtual machine in QEMU runs it too, with everything drawn by the CPU.
+Nobody has reported a Raspberry Pi run yet:
+[what to take, what to change, and a lead for its video hardware](ports/156/RASPBERRY-PI.md).
+No binary is published here.
 
 ## What is in it
 
