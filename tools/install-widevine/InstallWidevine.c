@@ -2,7 +2,7 @@
  * Copyright (c) 2026 John Knipper
  *
  * InstallWidevine DIR/A,CHECK/S -- fetch Google's Widevine module for Linux ARM64
- * and put it in DIR/WidevineCdm, where DIR is the directory with resources.pak.
+ * and put it in DIR/WidevineCdm, where DIR is the browser's profile directory.
  *
  * The module may not be redistributed, so every user takes it from Google: the
  * same component update service that Chrome asks names the current version, its

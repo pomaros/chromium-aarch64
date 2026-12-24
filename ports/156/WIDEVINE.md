@@ -10,12 +10,12 @@ an image or a package. Each user fetches it from Google.
 runs on AROS. It asks Google's component update service, the one Chrome uses,
 for the current Linux ARM64 module, downloads it from Google (20 MB), checks
 the SHA-256 given by the service and writes the `WidevineCdm` directory. It
-needs `C:curl`. The argument is the assets directory, the one that holds
-`resources.pak`. `CHECK` prints the version on offer and changes nothing.
+needs `C:curl`. The argument is the browser's profile directory, the first
+argument of `CEFHost`. `CHECK` prints the version on offer and changes nothing.
 
 ```text
 Stack 1000000
-InstallWidevine ChromiumPreview:CEF
+InstallWidevine DATA:Chromium/Profile
 ```
 
 Restart the browser afterwards. The module is byte-identical to the one in
@@ -23,10 +23,11 @@ Chrome for Linux ARM64, described below, and has the same requirements.
 
 ## Where it goes
 
-`InstallWidevine` writes this tree. By hand, place it in the host's assets directory alongside
-`resources.pak`. For the standalone layout that is beside Chrome.
-For a CEF host configured with SYS:System/CEF as its resource root,
-use SYS:System/CEF/WidevineCdm.
+`InstallWidevine` writes this tree in the profile directory, where Chrome for
+Linux also keeps the module it downloads. An update of the browser then leaves
+it alone. The port looks there first, then in the assets directory, the one
+that holds `resources.pak`: engines built before 24 December 2026 look only
+there.
 
 ```text
 WidevineCdm/

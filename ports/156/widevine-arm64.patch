@@ -39,14 +39,33 @@
      (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AROS))
  // On Linux/ChromeOS we have to preload the CDM since it uses the zygote
  // sandbox. On Windows and Mac, CDM registration is handled by Component
-@@ -232,11 +235,11 @@
+@@ -148,6 +151,16 @@
+   // processes (the pre-zygote process and the browser process), so caching it
+   // as a static variable ends up with multiple copies anyways.
+   base::FilePath install_dir;
++#if BUILDFLAG(IS_AROS)
++  // The user's own copy, in the profile where Chrome for Linux also keeps the
++  // one it downloads: the package can then be replaced without losing it.
++  if (base::PathService::Get(chrome::DIR_COMPONENT_UPDATED_WIDEVINE_CDM,
++                             &install_dir)) {
++    if (auto cdm = CreateCdmInfoFromWidevineDirectory(install_dir)) {
++      return cdm;
++    }
++  }
++#endif
+   if (!base::PathService::Get(chrome::DIR_BUNDLED_WIDEVINE_CDM, &install_dir)) {
+     return nullptr;
+   }
+@@ -232,11 +245,12 @@
    // We should still use the version selected by Component Update (except for
    // case #3 above).
    std::unique_ptr<content::CdmInfo> bundled_widevine = nullptr;
 -// Native AROS accepts a user-installed CDM beside the host executable.
-+  // Native AROS accepts a user-installed CDM under the assets directory.
-   // Discovery does not require distributing the proprietary module or enabling
+-  // Discovery does not require distributing the proprietary module or enabling
 -  // a component updater. The LinuxSO loader currently supports x64 only.
++  // Native AROS accepts a user-installed CDM, in the profile or beside the
++  // browser's resources.
++  // Discovery does not require distributing the proprietary module or enabling
 +  // a component updater.
  #if BUILDFLAG(BUNDLE_WIDEVINE_CDM) || \
 -    (BUILDFLAG(IS_AROS) && defined(ARCH_CPU_X86_64))
