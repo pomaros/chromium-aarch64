@@ -36,9 +36,13 @@ Refuse in `OpenVideoDecoder` what the hardware cannot do at all, and return
 `VDERR_UNSUPPORTED` or `VDERR_DATA` at the first packet for a stream that turns
 out not to fit.
 
+Expect several decoders at a time. A page can hold many videos, and a paused one
+keeps its decoder. If the hardware serves one stream only, answer `VDERR_BUSY`
+to the others, and those are decoded in software.
+
 Compare every picture with a software decoder before trying a browser. The
 [VP9 test vectors](https://storage.googleapis.com/downloads.webmproject.org/test/vpx/)
-cover resizing, hidden pictures, tiles and damaged order.
+cover resizing, hidden pictures, tiles and scaled references.
 
 ## Measured on an M1
 
@@ -51,5 +55,6 @@ Processor use is the whole system, 100 % is one core.
 | 1920x1080 | 41 % | 1 | 84 % | 1 |
 | 3840x2160 | 67 % | 2 | 335 % | 17 |
 
-About 850 pictures each. The library gives the same pictures as libvpx, bit for
+About 850 pictures each. Two 1080p videos and one of 720p together, all at 60
+frames per second, take 42 % of one core. The library gives the same pictures as libvpx, bit for
 bit, on these three files and on 30 of libvpx's test vectors.
