@@ -1,0 +1,169 @@
+--- a/ui/ozone/platform/aros/aros_screen.cc
++++ b/ui/ozone/platform/aros/aros_screen.cc
+@@ -8,6 +8,8 @@
+ 
+ #include "base/logging.h"
+ #include "ui/display/display.h"
++#include "ui/gfx/geometry/point_conversions.h"
++#include "ui/gfx/geometry/rect_conversions.h"
+ 
+ #include <intuition/intuition.h>
+ #include <proto/intuition.h>
+@@ -20,6 +22,17 @@
+ constexpr int kFallbackWidth = 1024;
+ constexpr int kFallbackHeight = 768;
+ 
++ArosScreen* g_aros_screen = nullptr;
++
++display::Display ReadPrimaryDisplay() {
++  const ArosScreenGeometry geometry = GetPrimaryArosScreenGeometry();
++  display::Display display(kArosDisplayId);
++  display.SetScaleAndBounds(geometry.scale, geometry.bounds);
++  display.set_work_area(
++      gfx::ScaleToEnclosedRect(geometry.work_area, 1.0f / geometry.scale));
++  return display;
++}
++
+ }  // namespace
+ 
+ ArosScreenGeometry GetPrimaryArosScreenGeometry() {
+@@ -32,26 +45,42 @@
+   const int width = std::max<int>(1, screen->Width);
+   const int height = std::max<int>(1, screen->Height);
+   const int work_area_top = std::clamp<int>(screen->BarHeight + 1, 0, height);
+-  const ArosScreenGeometry geometry{
++  ArosScreenGeometry geometry{
+       gfx::Rect(0, 0, width, height),
+       gfx::Rect(0, work_area_top, width, height - work_area_top)};
++  IPTR percent = 0;
++  if (GetAttr(SA_Scale, reinterpret_cast<Object*>(screen), &percent) &&
++      percent >= 100 && percent <= 400) {
++    geometry.scale = percent / 100.0f;
++  }
+   UnlockPubScreen(nullptr, screen);
+   return geometry;
+ }
+ 
+ ArosScreen::ArosScreen() {
+-  const ArosScreenGeometry geometry = GetPrimaryArosScreenGeometry();
+-  display::Display display(kArosDisplayId);
+-  display.SetScaleAndBounds(1.0f, geometry.bounds);
+-  display.set_work_area(geometry.work_area);
++  const display::Display display = ReadPrimaryDisplay();
+   display_list_.AddDisplay(display, display::DisplayList::Type::PRIMARY);
+   LOG(INFO) << "[Chromium:Ozone:AROS] primary display="
+             << display.bounds().ToString()
+-            << " work_area=" << display.work_area().ToString();
++            << " work_area=" << display.work_area().ToString()
++            << " scale=" << display.device_scale_factor();
++  g_aros_screen = this;
+ }
+ 
+-ArosScreen::~ArosScreen() = default;
++ArosScreen::~ArosScreen() {
++  if (g_aros_screen == this) {
++    g_aros_screen = nullptr;
++  }
++}
+ 
++// static
++void ArosScreen::RefreshPrimaryDisplay() {
++  if (g_aros_screen) {
++    g_aros_screen->display_list_.UpdateDisplay(
++        ReadPrimaryDisplay(), display::DisplayList::Type::PRIMARY);
++  }
++}
++
+ const std::vector<display::Display>& ArosScreen::GetAllDisplays() const {
+   return display_list_.displays();
+ }
+@@ -74,7 +103,8 @@
+   }
+   const gfx::Point point(screen->MouseX, screen->MouseY);
+   UnlockPubScreen(nullptr, screen);
+-  return point;
++  return gfx::ScaleToFlooredPoint(
++      point, 1.0f / GetPrimaryDisplay().device_scale_factor());
+ }
+ 
+ gfx::AcceleratedWidget ArosScreen::GetAcceleratedWidgetAtScreenPoint(
+--- a/ui/ozone/platform/aros/aros_screen.h
++++ b/ui/ozone/platform/aros/aros_screen.h
+@@ -13,9 +13,11 @@
+ 
+ namespace ui {
+ 
++// The default public screen, in its own pixels, and its scale (SA_Scale / 100).
+ struct ArosScreenGeometry {
+   gfx::Rect bounds;
+   gfx::Rect work_area;
++  float scale = 1.0f;
+ };
+ 
+ ArosScreenGeometry GetPrimaryArosScreenGeometry();
+@@ -25,6 +27,9 @@
+   ArosScreen();
+   ~ArosScreen() override;
+ 
++  // Reads the screen again after its scale changed (IDCMP_CHANGESCALE).
++  static void RefreshPrimaryDisplay();
++
+   const std::vector<display::Display>& GetAllDisplays() const override;
+   display::Display GetPrimaryDisplay() const override;
+   display::Display GetDisplayForAcceleratedWidget(
+--- a/ui/ozone/platform/aros/aros_window.cc
++++ b/ui/ozone/platform/aros/aros_window.cc
+@@ -47,7 +47,7 @@
+ constexpr ULONG kWindowEventMask =
+     IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_CHANGEWINDOW |
+     IDCMP_REFRESHWINDOW | IDCMP_ACTIVEWINDOW | IDCMP_INACTIVEWINDOW |
+-    IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY;
++    IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_CHANGESCALE;
+ 
+ class ScopedArosLayerLock {
+  public:
+@@ -509,6 +509,10 @@
+                        std::max(1, own_screen_->Height - top));
+   }
+   const bool framed = use_standard_frame_ && mode == NativeMode::kNormal;
++  const float scale = GetPrimaryArosScreenGeometry().scale;
++  // Scale-aware: the window's pixels are the screen's. Intuition gives any
++  // other window a private bitmap and copies each frame of it to the screen
++  // on the input task, also when the screen is not scaled.
+   struct Window* const native = OpenWindowTags(
+       nullptr, screen ? WA_CustomScreen : TAG_IGNORE,
+       reinterpret_cast<IPTR>(screen), WA_Title,
+@@ -516,15 +520,17 @@
+       client.x(), WA_Top, client.y(), WA_InnerWidth, client.width(),
+       WA_InnerHeight, client.height(), WA_CloseGadget, framed, WA_DepthGadget,
+       framed, WA_DragBar, framed, WA_SizeGadget, framed, WA_SizeBBottom,
+-      framed, framed ? WA_MinWidth : TAG_IGNORE, kMinFramedWidth,
+-      framed ? WA_MinHeight : TAG_IGNORE, kMinFramedHeight,
++      framed, framed ? WA_MinWidth : TAG_IGNORE,
++      static_cast<IPTR>(kMinFramedWidth * scale),
++      framed ? WA_MinHeight : TAG_IGNORE,
++      static_cast<IPTR>(kMinFramedHeight * scale),
+       framed ? WA_MaxWidth : TAG_IGNORE, static_cast<IPTR>(~0u),
+       framed ? WA_MaxHeight : TAG_IGNORE, static_cast<IPTR>(~0u),
+       WA_Borderless, !framed, WA_Backdrop,
+       mode == NativeMode::kOwnScreen, WA_Activate,
+       visible_ && mode != NativeMode::kNormal, WA_Hidden, !visible_,
+       WA_AutoAdjust, TRUE, WA_SmartRefresh, TRUE, WA_ReportMouse, TRUE,
+-      WA_RMBTrap, TRUE, TAG_DONE);
++      WA_RMBTrap, TRUE, WA_ScaleAware, TRUE, TAG_DONE);
+   if (!native) {
+     LOG(ERROR) << "[Chromium:Ozone:AROS] OpenWindowTags failed widget="
+                << widget_ << " requested=" << client.ToString();
+@@ -1087,6 +1093,12 @@
+     case IDCMP_CHANGEWINDOW:
+       UpdateBoundsFromNative(/*notify_delegate=*/true);
+       break;
++    case IDCMP_CHANGESCALE:
++      // The delegate reads the display's scale again when its bounds change.
++      ArosScreen::RefreshPrimaryDisplay();
++      UpdateBoundsFromNative(/*notify_delegate=*/false);
++      delegate_->OnBoundsChanged({/*origin_changed=*/true});
++      break;
+     case IDCMP_REFRESHWINDOW:
+       if (window_) {
+         BeginRefresh(window_);

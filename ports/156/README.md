@@ -213,11 +213,38 @@ returned `INVALID_OPERATION` and changed the destination pixels in both an
 AROS Vulkan run and a macOS Metal control run.
 
 The browser needs a matching resident v8.library in addition to libv8.a.
-Check the actual libc++ symbol imports against the resident exports and
-qualify the executable memory hooks before enabling JIT on hardware.
-Start JavaScript testing with the runtime flag --jitless. The ARM64 build
-links LinuxSO. See [Widevine for ARM64](WIDEVINE.md) for CDM discovery
+Check the actual libc++ symbol imports against the resident exports. The
+ARM64 build links LinuxSO. See [Widevine for ARM64](WIDEVINE.md) for CDM discovery
 and the user-supplied files. No proprietary CDM is included.
+
+### JavaScript compiler
+
+`v8-aros-jit.patch` lets V8 compile JavaScript and WebAssembly to machine
+code. Chromium gives V8 its memory through PartitionAlloc, and that memory is
+never executable on AArch64 AROS. The patch asks the kernel for the pages that
+hold code and leaves all other memory to Chromium.
+
+Link `workbench/libs/v8/v8_aarch64.c` from
+[pomaros/aros-core](https://github.com/pomaros/aros-core) into `v8.library`:
+it contains the calls to the kernel. V8 asks the kernel at startup whether it
+has executable pages (`AROS_APPLE_KATTR_JIT_MODE`) and stays an interpreter
+when it has none, without WebAssembly. A kernel for another machine has to
+provide the same service to get the compiler.
+
+On a MacBook Air M1, seven small loads went from a geometric mean of 40.9 ms to
+3.9 ms. A tree prepared before 24 December still has the older overlay that
+forced the interpreter: restore `gin/v8_initializer.cc` before running
+`prepare.py`, then rebuild V8 and `gin`.
+
+### Window scale
+
+`scale-aware.patch` declares the browser window scale aware
+(`WA_ScaleAware`) and uses the screen's scale as Chromium's device scale.
+Without it, Intuition keeps a private copy of the window and copies every frame
+to the screen in the input task, a quarter of a core at 60 frames per second.
+It needs an Intuition with these tags, and a `layers.library` from 24 December
+or later: older ones stop refreshing the windows behind one that is moved while
+hidden.
 
 The [ARM64 import test](IMPORTS.md) covers the first resolution and cached
 dispatch for cppgc callers. Run `python3 "$PORT/build-js.py" --compile-only`

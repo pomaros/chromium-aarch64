@@ -461,8 +461,8 @@ In a fresh VM with the same stack and LIBS: setup, run the timing probe
 without other test workloads. The guest uses CLOCK_MONOTONIC.
 EngineTime requests --jitless before V8 initialization through the pinned
 engine ABI. It changes process-wide flags, so use an unused V8 instance.
-A loop with default JIT settings hit a non-executable page in the test
-guest. Keep the memory permissions intact and qualify JIT separately.
+The [JavaScript compiler](README.md#javascript-compiler) is measured in the
+browser itself.
 
 ```text
 BROWSE:EngineTime BROWSE:Chrome BROWSE:cef-blink.library

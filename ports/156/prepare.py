@@ -170,12 +170,13 @@ def main():
                   "blink-attribute-triggers.patch",
                   "blink-no-event.patch", "blink-canvas-atom.patch",
                   "blink-animation-atoms.patch", "blink-svg-names.patch",
-                  "gin-aros-jitless.patch"):
+                  "scale-aware.patch"):
         overlay(src, patch, a.check)
     overlay(src / "third_party/ffmpeg", "ffmpeg-arm64-tables.patch", a.check)
     overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
+    overlay(src / "v8", "v8-aros-jit.patch", a.check)
     worker_overlays(src, "base/threading/aros_native_task.cc", "chromium", a.check)
     worker_overlays(src / "v8", "src/base/platform/aros-native-task.cc", "v8", a.check)
     overlay(dawn, "dawn-generator-paths.patch", a.check)

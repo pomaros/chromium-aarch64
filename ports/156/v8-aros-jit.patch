@@ -1,0 +1,522 @@
+--- a/src/base/build_config.h
++++ b/src/base/build_config.h
+@@ -52,6 +52,15 @@
+ #define V8_HAS_BECORE_JIT_WRITE_PROTECT 0
+ #endif
+ 
++// AArch64 AROS switches a task's JIT pages between writable and executable
++// through the kernel (<aros/apple/jit.h>); the switch is a no-op where the
++// kernel grants read-write-execute pages instead. x86-64 AROS keeps its
++// ordinary memory, which is executable.
++#if defined(V8_OS_AROS) && defined(V8_HOST_ARCH_ARM64)
++#define V8_HAS_AROS_JIT_WRITE_PROTECT 1
++#else
++#define V8_HAS_AROS_JIT_WRITE_PROTECT 0
++#endif
+ 
+ #if defined(V8_TARGET_ARCH_IA32) || defined(V8_TARGET_ARCH_X64)
+ #define V8_TARGET_ARCH_STORES_RETURN_ADDRESS_ON_STACK true
+--- a/src/base/page-allocator.cc
++++ b/src/base/page-allocator.cc
+@@ -44,10 +44,12 @@
+ 
+ void* PageAllocator::AllocatePages(void* hint, size_t size, size_t alignment,
+                                    PageAllocator::Permission access) {
+-#if !V8_HAS_PTHREAD_JIT_WRITE_PROTECT && !V8_HAS_BECORE_JIT_WRITE_PROTECT
+-  // kNoAccessWillJitLater is only used on Apple Silicon. Map it to regular
+-  // kNoAccess on other platforms, so code doesn't have to handle both enum
+-  // values.
++#if !V8_HAS_PTHREAD_JIT_WRITE_PROTECT &&   \
++    !V8_HAS_BECORE_JIT_WRITE_PROTECT && \
++    !V8_HAS_AROS_JIT_WRITE_PROTECT
++  // kNoAccessWillJitLater is only used on Apple Silicon and AROS. Map it to
++  // regular kNoAccess on other platforms, so code doesn't have to handle both
++  // enum values.
+   if (access == PageAllocator::kNoAccessWillJitLater) {
+     access = PageAllocator::kNoAccess;
+   }
+--- a/src/base/platform/platform-posix.cc
++++ b/src/base/platform/platform-posix.cc
+@@ -102,6 +102,7 @@
+ #define MAP_FIXED 0x10
+ #define MAP_ANONYMOUS 0x20
+ #define MAP_NORESERVE 0x4000
++#define MAP_JIT 0x0800
+ #define MAP_FAILED ((void*)-1)
+ #define MADV_DONTNEED 4
+ #endif
+@@ -149,9 +150,60 @@
+   int fd;
+   off_t offset;
+   bool write_back;
++  // Pages from the kernel's executable arena: the only ones whose
++  // permissions can change (KrnSetProtection), and the ones a JIT writes
++  // code into. See <aros/apple/jit.h>.
++  bool jit;
++  // The arena pages a JIT mapping still holds. A munmap of its head or
++  // tail (how OS::Allocate trims an aligned reservation) gives the whole
++  // pages it leaves back to the kernel at once, not when the rest goes.
++  uintptr_t held_start;
++  uintptr_t held_end;
+ };
+ 
+ ArosMapping* g_aros_mappings = nullptr;
++
++// JIT code pages, provided by v8.library or the embedder's glue
++// (<aros/apple/jit.h>); V8 never includes the kernel headers. Only AArch64
++// AROS has them: x86-64 AROS memory is executable as allocated.
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++extern "C" void* __aros_v8_jit_alloc(size_t size);
++extern "C" void __aros_v8_jit_free(void* address, size_t size);
++extern "C" int __aros_v8_jit_protect(void* address, size_t size, int read,
++                                     int write, int execute);
++#endif
++
++void* ArosJitAlloc(size_t size) {
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++  return __aros_v8_jit_alloc(size);
++#else
++  USE(size);
++  return nullptr;
++#endif
++}
++
++void ArosJitFree(void* address, size_t size) {
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++  __aros_v8_jit_free(address, size);
++#else
++  USE(address);
++  USE(size);
++#endif
++}
++
++bool ArosJitProtect(void* address, size_t size, int prot) {
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++  return __aros_v8_jit_protect(address, size, (prot & PROT_READ) != 0,
++                               (prot & PROT_WRITE) != 0,
++                               (prot & PROT_EXEC) != 0) != 0;
++#else
++  USE(address);
++  USE(size);
++  USE(prot);
++  return true;
++#endif
++}
++
+ volatile unsigned char g_aros_mappings_lock = 0;
+ 
+ void LockArosMappings() {
+@@ -168,6 +220,32 @@
+   __atomic_clear(&g_aros_mappings_lock, __ATOMIC_RELEASE);
+ }
+ 
++// Whether an address lies in a JIT mapping. Those pages are executable and,
++// under the SPRR switch, writable only inside a write scope: the shim never
++// stores into them on V8's behalf (discard, decommit).
++uintptr_t g_aros_jit_low = UINTPTR_MAX;
++uintptr_t g_aros_jit_high = 0;
++
++bool IsArosJitAddress(const void* address) {
++  uintptr_t start = reinterpret_cast<uintptr_t>(address);
++  if (start < __atomic_load_n(&g_aros_jit_low, __ATOMIC_ACQUIRE) ||
++      start >= __atomic_load_n(&g_aros_jit_high, __ATOMIC_ACQUIRE)) {
++    return false;
++  }
++  bool jit = false;
++  LockArosMappings();
++  for (ArosMapping* mapping = g_aros_mappings; mapping;
++       mapping = mapping->next) {
++    if (start >= mapping->mapping_start &&
++        start < mapping->mapping_start + mapping->mapping_size) {
++      jit = mapping->jit;
++      break;
++    }
++  }
++  UnlockArosMappings();
++  return jit;
++}
++
+ bool TransferArosFile(int fd, off_t offset, void* data, size_t size,
+                       bool write_back) {
+   LockArosMappings();
+@@ -214,8 +292,13 @@
+       if (!TransferArosFile(fd, offset, address, size, false)) {
+         return MAP_FAILED;
+       }
+-    } else {
++    } else if (!IsArosJitAddress(address)) {
+       memset(address, 0, size);
++    } else if (!ArosJitProtect(address, size, prot)) {
++      // A JIT mapping's pages are given back when made inaccessible and
++      // come back cleared (MEMF_RESERVE): the fresh mapping POSIX promises.
++      errno = ENOMEM;
++      return MAP_FAILED;
+     }
+     return address;
+   }
+@@ -225,7 +308,7 @@
+     errno = ENOMEM;
+     return MAP_FAILED;
+   }
+-  size_t raw_size = size + kPageSize - 1;
++  const bool jit = (flags & MAP_JIT) != 0 && fd < 0;
+   if (size >= 1024 * 1024 && ::getenv("AROS_V8_MEMORY_TRACE")) {
+     char trace[160];
+     snprintf(trace, sizeof(trace),
+@@ -233,26 +316,50 @@
+              static_cast<void*>(FindTask(nullptr)), size, prot, flags);
+     ArosMemoryTrace(trace);
+   }
+-  void* raw = AllocMem(raw_size, MEMF_PUBLIC | MEMF_CLEAR);
+-  if (!raw) {
+-    errno = ENOMEM;
+-    return MAP_FAILED;
++  size_t raw_size;
++  void* raw;
++  uintptr_t mapping_start;
++  if (jit) {
++    raw_size = (size + kPageSize - 1) & ~(kPageSize - 1);
++    raw = ArosJitAlloc(raw_size);
++    if (!raw) {
++      errno = ENOMEM;
++      return MAP_FAILED;
++    }
++    // The pages are reserved, not backed: their protection commits them
++    // (KrnSetProtection), so a mapping made accessible gets it now.
++    if (prot != PROT_NONE && !ArosJitProtect(raw, raw_size, prot)) {
++      ArosJitFree(raw, raw_size);
++      errno = ENOMEM;
++      return MAP_FAILED;
++    }
++    mapping_start = reinterpret_cast<uintptr_t>(raw);
++  } else {
++    raw_size = size + kPageSize - 1;
++    raw = AllocMem(raw_size, MEMF_PUBLIC | MEMF_CLEAR);
++    if (!raw) {
++      errno = ENOMEM;
++      return MAP_FAILED;
++    }
++    mapping_start = (reinterpret_cast<uintptr_t>(raw) + kPageSize - 1) &
++                    ~(static_cast<uintptr_t>(kPageSize) - 1);
+   }
+-  uintptr_t mapping_start =
+-      (reinterpret_cast<uintptr_t>(raw) + kPageSize - 1) &
+-      ~(static_cast<uintptr_t>(kPageSize) - 1);
+ 
+   if (fd >= 0 &&
+       !TransferArosFile(fd, offset, reinterpret_cast<void*>(mapping_start),
+                         size, false)) {
+-    FreeMem(raw, raw_size);
++    FreeMem(raw, raw_size);  // never a JIT mapping: those take no file
+     return MAP_FAILED;
+   }
+ 
+   auto* mapping = static_cast<ArosMapping*>(
+       AllocMem(sizeof(ArosMapping), MEMF_PUBLIC | MEMF_CLEAR));
+   if (!mapping) {
+-    FreeMem(raw, raw_size);
++    if (jit) {
++      ArosJitFree(raw, raw_size);
++    } else {
++      FreeMem(raw, raw_size);
++    }
+     errno = ENOMEM;
+     return MAP_FAILED;
+   }
+@@ -262,12 +369,24 @@
+   mapping->mapping_size = size;
+   mapping->live_start = mapping_start;
+   mapping->live_end = mapping_start + size;
++  mapping->jit = jit;
++  mapping->held_start = mapping_start;
++  mapping->held_end = mapping_start + raw_size;
+   mapping->fd = fd;
+   mapping->offset = offset;
+   mapping->write_back =
+       fd >= 0 && (flags & MAP_SHARED) != 0 && (prot & PROT_WRITE) != 0;
+ 
+   LockArosMappings();
++  if (jit) {
++    const uintptr_t high = mapping_start + raw_size;
++    if (mapping_start < g_aros_jit_low) {
++      __atomic_store_n(&g_aros_jit_low, mapping_start, __ATOMIC_RELEASE);
++    }
++    if (high > g_aros_jit_high) {
++      __atomic_store_n(&g_aros_jit_high, high, __ATOMIC_RELEASE);
++    }
++  }
+   mapping->next = g_aros_mappings;
+   g_aros_mappings = mapping;
+   UnlockArosMappings();
+@@ -299,7 +418,25 @@
+       }
+ 
+       if (mapping->live_start < mapping->live_end) {
++        uintptr_t head = 0, head_size = 0, tail = 0, tail_size = 0;
++        if (mapping->jit) {
++          constexpr uintptr_t kJitPage = 4096;
++          uintptr_t low = mapping->live_start & ~(kJitPage - 1);
++          uintptr_t high = (mapping->live_end + kJitPage - 1) & ~(kJitPage - 1);
++          if (low > mapping->held_start) {
++            head = mapping->held_start;
++            head_size = low - head;
++            mapping->held_start = low;
++          }
++          if (high < mapping->held_end) {
++            tail = high;
++            tail_size = mapping->held_end - high;
++            mapping->held_end = high;
++          }
++        }
+         UnlockArosMappings();
++        if (head_size) ArosJitFree(reinterpret_cast<void*>(head), head_size);
++        if (tail_size) ArosJitFree(reinterpret_cast<void*>(tail), tail_size);
+         return 0;
+       }
+ 
+@@ -310,7 +447,14 @@
+                          reinterpret_cast<void*>(mapping->mapping_start),
+                          mapping->mapping_size, true);
+       }
+-      FreeMem(mapping->raw, mapping->raw_size);
++      if (mapping->jit) {
++        if (mapping->held_start < mapping->held_end) {
++          ArosJitFree(reinterpret_cast<void*>(mapping->held_start),
++                      mapping->held_end - mapping->held_start);
++        }
++      } else {
++        FreeMem(mapping->raw, mapping->raw_size);
++      }
+       FreeMem(mapping, sizeof(ArosMapping));
+       return 0;
+     }
+@@ -321,14 +465,21 @@
+ }
+ 
+ int ArosMprotect(void* address, size_t size, int prot) {
+-  USE(address);
+-  USE(size);
+-  USE(prot);
++  // Only JIT mappings have changeable permissions; the rest of V8's memory
++  // is ordinary read-write RAM whatever it asks for.
++  if (size == 0 || !IsArosJitAddress(address)) return 0;
++  // Writable and executable together is the JIT permission: executable,
++  // and writable while the task has switched to writing.
++  if (!ArosJitProtect(address, size, prot)) {
++    errno = EACCES;
++    return -1;
++  }
+   return 0;
+ }
+ 
+ int ArosMadvise(void* address, size_t size, int advice) {
+-  if (advice == MADV_DONTNEED || advice == MADV_FREE) {
++  if ((advice == MADV_DONTNEED || advice == MADV_FREE) &&
++      !IsArosJitAddress(address)) {
+     memset(address, 0, size);
+   }
+   return 0;
+@@ -395,6 +546,13 @@
+     flags |= MAP_JIT;
+   }
+ #endif  // V8_OS_DARWIN
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++  // On AROS MAP_JIT selects the kernel's executable page arena.
++  if (access == OS::MemoryPermission::kNoAccessWillJitLater ||
++      access == OS::MemoryPermission::kReadWriteExecute) {
++    flags |= MAP_JIT;
++  }
++#endif  // V8_HAS_AROS_JIT_WRITE_PROTECT
+   return flags;
+ }
+ 
+@@ -964,6 +1122,11 @@
+   }
+ 
+   void* reservation = Allocate(hint, size, alignment, permission, handle);
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++  // Ordinary AArch64 AROS memory is never executable: a jittable reservation
++  // that fails must fail, not fall back to pages the JIT cannot run from.
++  if (!reservation) return {};
++#endif
+   if (!reservation && permission == MemoryPermission::kNoAccessWillJitLater) {
+     // Retry without MAP_JIT, for example in case we are running on an old OS X.
+     permission = MemoryPermission::kNoAccess;
+@@ -1828,5 +1991,10 @@
+ #undef MADV_DONTNEED
+ #endif
+ 
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++bool ArosIsJitAddress(const void* address);
++bool ArosIsJitAddress(const void* address) { return IsArosJitAddress(address); }
++#endif
++
+ }  // namespace base
+ }  // namespace v8
+--- a/src/common/code-memory-access-inl.h
++++ b/src/common/code-memory-access-inl.h
+@@ -348,6 +348,21 @@
+   be_memory_inline_jit_restrict_rwx_to_rx_with_witness();
+ }
+ 
++#elif V8_HAS_AROS_JIT_WRITE_PROTECT
++
++// Provided by v8.library or the embedder's glue: the kernel switch of
++// <aros/apple/jit.h>. Returns UINT64_MAX when the kernel has no JIT pages.
++extern "C" uint64_t __aros_v8_jit_write(int writable);
++
++// static
++bool RwxMemoryWriteScope::IsSupported() { return true; }
++
++// static
++void RwxMemoryWriteScope::SetWritable() { __aros_v8_jit_write(1); }
++
++// static
++void RwxMemoryWriteScope::SetExecutable() { __aros_v8_jit_write(0); }
++
+ #elif V8_HAS_PKU_JIT_WRITE_PROTECT
+ // static
+ bool RwxMemoryWriteScope::IsSupported() {
+--- a/src/common/globals.h
++++ b/src/common/globals.h
+@@ -307,7 +307,9 @@
+ //    deleted while the cage is still alive then attempt to configure
+ //    permissions of pages that were previously set to RWX will fail.
+ //
+-#if V8_HAS_PTHREAD_JIT_WRITE_PROTECT && \
++// AROS follows the same model: MAP_JIT selects the kernel's JIT pages and
++// the per-task switch of <aros/apple/jit.h> plays pthread_jit_write_protect.
++#if (V8_HAS_PTHREAD_JIT_WRITE_PROTECT || V8_HAS_AROS_JIT_WRITE_PROTECT) && \
+     !(defined(V8_COMPRESS_POINTERS) && !defined(V8_EXTERNAL_CODE_SPACE))
+ #define V8_HEAP_USE_PTHREAD_JIT_WRITE_PROTECT true
+ #else
+--- a/src/init/v8.cc
++++ b/src/init/v8.cc
+@@ -53,6 +53,12 @@
+ extern "C" void __aros_v8_install_platform(v8::Platform* platform);
+ extern "C" v8::Platform* __aros_v8_get_current_platform();
+ extern "C" v8::Platform* __aros_v8_forget_platform(v8::Platform* platform);
++#endif
++
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++// The kernel's JIT mode, from the embedder's AROS glue (<aros/apple/jit.h>):
++// 0 none, 1 SPRR, 2 RWX.
++extern "C" int __aros_v8_jit_mode(void);
+ #endif
+ 
+ namespace v8 {
+@@ -214,6 +220,12 @@
+     return;
+   }
+ #endif
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++  // Generated code needs the kernel's executable code pages. A kernel that
++  // offers none leaves the interpreters only: run jitless rather than reserve
++  // a code range nothing can make executable.
++  if (__aros_v8_jit_mode() == 0) v8_flags.jitless = true;
++#endif
+   AdvanceStartupState(V8StartupState::kV8Initializing);
+   CHECK(platform_);
+ 
+--- a/src/utils/allocation.cc
++++ b/src/utils/allocation.cc
+@@ -28,6 +28,13 @@
+ #endif
+ 
+ namespace v8 {
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++namespace base {
++// platform-posix.cc: whether the address is in the kernel's executable arena.
++bool ArosIsJitAddress(const void* address);
++}  // namespace base
++#endif
++
+ namespace internal {
+ 
+ namespace {
+@@ -72,13 +79,85 @@
+ // OnCriticalMemoryPressure to try to free some memory.
+ const int kAllocationTries = 2;
+ 
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++// The embedder's page allocator hands out ordinary memory, which AArch64 AROS
++// never executes. Pages that will hold code come from the kernel's executable
++// arena through V8's own allocator; everything else stays the embedder's.
++class ArosPageAllocator final : public v8::PageAllocator {
++ public:
++  explicit ArosPageAllocator(v8::PageAllocator* data) : data_(data) {}
++
++  v8::PageAllocator* data() const { return data_; }
++
++  size_t AllocatePageSize() override { return data_->AllocatePageSize(); }
++  size_t CommitPageSize() override { return data_->CommitPageSize(); }
++  void SetRandomMmapSeed(int64_t seed) override {
++    data_->SetRandomMmapSeed(seed);
++  }
++  void* GetRandomMmapAddr() override { return data_->GetRandomMmapAddr(); }
++
++  using v8::PageAllocator::AllocatePages;
++  void* AllocatePages(void* address, size_t length, size_t alignment,
++                      Permission permissions) override {
++    const bool code = permissions == kNoAccessWillJitLater ||
++                      permissions == kReadWriteExecute;
++    return (code ? &code_ : data_)
++        ->AllocatePages(address, length, alignment, permissions);
++  }
++  bool ResizeAllocationAt(void* address, size_t old_length, size_t new_length,
++                          Permission permissions) override {
++    return !base::ArosIsJitAddress(address) &&
++           data_->ResizeAllocationAt(address, old_length, new_length,
++                                     permissions);
++  }
++  bool FreePages(void* address, size_t length) override {
++    return Owner(address)->FreePages(address, length);
++  }
++  bool ReleasePages(void* address, size_t length, size_t new_length) override {
++    return Owner(address)->ReleasePages(address, length, new_length);
++  }
++  bool SetPermissions(void* address, size_t length,
++                      Permission permissions) override {
++    return Owner(address)->SetPermissions(address, length, permissions);
++  }
++  bool RecommitPages(void* address, size_t length,
++                     Permission permissions) override {
++    return Owner(address)->RecommitPages(address, length, permissions);
++  }
++  bool DiscardSystemPages(void* address, size_t size) override {
++    return Owner(address)->DiscardSystemPages(address, size);
++  }
++  bool DecommitPages(void* address, size_t size) override {
++    return Owner(address)->DecommitPages(address, size);
++  }
++  bool SealPages(void* address, size_t length) override {
++    return Owner(address)->SealPages(address, length);
++  }
++
++ private:
++  v8::PageAllocator* Owner(void* address) {
++    return base::ArosIsJitAddress(address) ? &code_ : data_;
++  }
++
++  v8::PageAllocator* const data_;
++  base::PageAllocator code_;
++};
++#endif  // V8_HAS_AROS_JIT_WRITE_PROTECT
++
+ }  // namespace
+ 
+ v8::PageAllocator* GetPlatformPageAllocator() {
+ #if V8_OS_AROS
+   if (v8::Platform* platform = V8::GetCurrentPlatform()) {
+     if (v8::PageAllocator* page_allocator = platform->GetPageAllocator()) {
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++      static base::LeakyObject<ArosPageAllocator> aros_allocator(
++          page_allocator);
++      DCHECK_EQ(aros_allocator.get()->data(), page_allocator);
++      return aros_allocator.get();
++#else
+       return page_allocator;
++#endif
+     }
+   }
+   static base::LeakyObject<base::PageAllocator> default_page_allocator;
