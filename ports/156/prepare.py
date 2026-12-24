@@ -56,11 +56,11 @@ def overlay(repo, patch, check_only):
     subprocess.run(cmd + [HERE / patch], check=True)
 
 
-def worker_overlays(repo, source, name, check_only):
-    # Both patches touch the failure path, so a reverse check of the
+def worker_overlays(repo, source, name, check_only, parts=("affinity", "context")):
+    # Later patches touch the failure path, so a reverse check of the
     # affinity patch alone no longer describes the final source. Replay
-    # the pair on the verified staged file and accept only known states.
-    patches = [HERE / f"{name}-worker-{part}.patch" for part in ("affinity", "context")]
+    # them on the verified staged file and accept only known states.
+    patches = [HERE / f"{name}-worker-{part}.patch" for part in parts]
     current = (repo / source).read_bytes()
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / source
@@ -170,14 +170,15 @@ def main():
                   "blink-attribute-triggers.patch",
                   "blink-no-event.patch", "blink-canvas-atom.patch",
                   "blink-animation-atoms.patch", "blink-svg-names.patch",
-                  "scale-aware.patch"):
+                  "scale-aware.patch", "real-memory.patch"):
         overlay(src, patch, a.check)
     overlay(src / "third_party/ffmpeg", "ffmpeg-arm64-tables.patch", a.check)
     overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
     overlay(src / "v8", "v8-aros-jit.patch", a.check)
-    worker_overlays(src, "base/threading/aros_native_task.cc", "chromium", a.check)
+    worker_overlays(src, "base/threading/aros_native_task.cc", "chromium", a.check,
+                    ("affinity", "context", "stack"))
     worker_overlays(src / "v8", "src/base/platform/aros-native-task.cc", "v8", a.check)
     overlay(dawn, "dawn-generator-paths.patch", a.check)
     overlay(dawn, "dawn-go-path.patch", a.check)

@@ -1,0 +1,13 @@
+--- a/base/threading/aros_native_task.cc
++++ b/base/threading/aros_native_task.cc
+@@ -130,7 +130,9 @@
+       NP_Entry, reinterpret_cast<IPTR>(TaskEntry),
+       NP_UserData, reinterpret_cast<IPTR>(control),
+       NP_Name, reinterpret_cast<IPTR>(padded_name),
+-      NP_StackSize, stack_size ? stack_size : 2 * 1024 * 1024,
++      // A stack is real memory from the start here. 1 MiB is what Chromium's
++      // threads have on Android; a thread that runs scripts asks for more.
++      NP_StackSize, stack_size ? stack_size : 1024 * 1024,
+       NP_Priority, priority, NP_Affinity, reinterpret_cast<IPTR>(mask), TAG_DONE);
+   TASK_TRACE("created");
+   if (process) {

@@ -211,7 +211,56 @@ def browser(build):
     return command
 
 
-def final_link(build, cwd, preview, script):
+def reachable_only(text, module):
+    """The script for a link that drops what nothing reaches.
+
+    A module is loaded whole and AROS has no demand paging, so every unused
+    function is memory in use. The module's own start and end objects and the
+    AROS symbol sets stay. Nothing in the engine catches an exception: a throw
+    inside libc++ ends the program with or without unwind tables, so they go
+    too, and the unwinder sees an empty table.
+    """
+
+    def once(old, new):
+        nonlocal text
+        require(text.count(old) == 1, "unexpected AROS script: " + old)
+        text = text.replace(old, new)
+
+    def whole(kind):
+        return "".join(
+            f"    KEEP(*{module}_{part}.o({kind} {kind}.*))\n" for part in ("start", "end")
+        )
+
+    once("*(.tag.*)", "KEEP(*(.tag.*))")
+    once("*(.text.romtag)", "KEEP(*(.text.romtag))")
+    once("    *(.aros.startup)\n", "    KEEP(*(.aros.startup))\n" + whole(".text"))
+    once("    *(.rodata)\n", whole(".rodata") + "    *(.rodata)\n")
+    once("    *(.data)\n", whole(".data") + "    *(.data)\n")
+    start = text.index("  .eh_frame :")
+    end = text.index("  }\n", start) + 4
+    require("KEEP (*(.eh_frame))" in text[start:end], "unexpected AROS script")
+    text = text[:start] + text[end:]
+    once(
+        "    __PROGRAM_ENTRIES_END__ = .;\n",
+        "    __PROGRAM_ENTRIES_END__ = .;\n    . = ALIGN(8);\n"
+        "    PROVIDE(__eh_frame_start = .);\n    QUAD(0)\n"
+        "    PROVIDE(__eh_frame_end = .);\n",
+    )
+    once("  .gcc_except_table : { *(.gcc_except_table .gcc_except_table.*) }\n", "")
+    once("/DISCARD/ : { ", "/DISCARD/ : { *(.eh_frame) *(.gcc_except_table .gcc_except_table.*) ")
+    # Named here, or the linker places them in front of the code.
+    once(
+        "  .rodata1 : { *(.rodata1) }\n",
+        "  flags_help_cold : { *(flags_help_cold) }\n"
+        "  protodesc_cold : { *(protodesc_cold) }\n",
+    )
+    return text
+
+
+REACHABLE = ["--gc-sections", "-z", "nostart-stop-gc", "--icf=all"]
+
+
+def final_link(build, cwd, preview, script, module=None):
     # Reuse Terminills' normalization and PIC veneer pass. Clang expands
     # response files in -### output, exceeding macOS ARG_MAX for Chrome.
     linker = runpy.run_path(str(WEBROOT / "build/aros-aarch64-engine-link.py"))
@@ -225,6 +274,8 @@ def final_link(build, cwd, preview, script):
         "  /DISCARD/ : { *(.note.GNU-stack) }",
         "  .got : { *(.got) }\n  .tdata : { *(.tdata .tdata.*) }\n  .tbss : { *(.tbss .tbss.*) }\n  /DISCARD/ : { *(.note.GNU-stack .note.gnu.build-id) }",
     )
+    if module:
+        text = reachable_only(text, module)
     ld = build / "native.ld"
     ld.write_text(text)
     skip = {
@@ -241,6 +292,8 @@ def final_link(build, cwd, preview, script):
     # The static AROS runtime provides the clock symbols referenced by
     # libc++. Its ELF .deplibs metadata also names the Linux rt library.
     args += ["--no-dependent-libraries", "--no-relax", "--error-limit=16", "-maarch64elf"]
+    if module:
+        args += REACHABLE
     rsp = build / "native.rsp"
     rsp.write_text("\n".join(shlex.quote(a) for a in args[1:]) + "\n")
     run([args[0], "@" + str(rsp)], cwd=cwd)
@@ -284,7 +337,9 @@ def main():
                 log.read_text(),
             )
             require(match, "missing collect-aros linker script")
-            elf = final_link(build, cwd, preview, Path(match[1]))
+            elf = final_link(
+                build, cwd, preview, Path(match[1]), target if target == "cef-blink" else None
+            )
             pack_arm64.package(elf, output)
     with output.open("rb") as binary:
         result = {

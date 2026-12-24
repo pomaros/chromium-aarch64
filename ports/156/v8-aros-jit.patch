@@ -1,3 +1,41 @@
+--- a/src/base/bounded-page-allocator.cc
++++ b/src/base/bounded-page-allocator.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "src/base/bounded-page-allocator.h"
+ 
++#include "src/base/build_config.h"
+ #include "src/base/logging.h"
+ 
+ namespace v8 {
+@@ -228,7 +229,14 @@
+         break;
+ 
+       case PageFreeingMode::kDiscard:
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++        // Without access the pages lose their memory; the next allocation
++        // recommits them.
++        success = page_allocator_->SetPermissions(raw_address, size,
++                                                  PageAllocator::kNoAccess);
++#else
+         success = page_allocator_->DiscardSystemPages(raw_address, size);
++#endif
+         break;
+     }
+   }
+@@ -282,7 +290,12 @@
+                                            PageAllocator::kNoAccess);
+   }
+   CHECK_EQ(page_freeing_mode_, PageFreeingMode::kDiscard);
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++  return page_allocator_->SetPermissions(free_address, free_size,
++                                         PageAllocator::kNoAccess);
++#else
+   return page_allocator_->DiscardSystemPages(free_address, free_size);
++#endif
+ }
+ 
+ bool BoundedPageAllocator::SetPermissions(void* address, size_t size,
 --- a/src/base/build_config.h
 +++ b/src/base/build_config.h
 @@ -52,6 +52,15 @@
@@ -45,15 +83,18 @@
  #define MAP_FAILED ((void*)-1)
  #define MADV_DONTNEED 4
  #endif
-@@ -149,9 +150,60 @@
+@@ -149,9 +150,65 @@
    int fd;
    off_t offset;
    bool write_back;
-+  // Pages from the kernel's executable arena: the only ones whose
-+  // permissions can change (KrnSetProtection), and the ones a JIT writes
-+  // code into. See <aros/apple/jit.h>.
-+  bool jit;
-+  // The arena pages a JIT mapping still holds. A munmap of its head or
++  // Address space from the kernel, without memory behind it: making pages
++  // accessible backs them with cleared memory, making them inaccessible
++  // gives it back. Only these mappings have permissions that change.
++  bool reserved;
++  // Reserved pages that may be executable, the ones a JIT writes code into.
++  // See <aros/apple/jit.h>.
++  bool code;
++  // The pages a reserved mapping still holds. A munmap of its head or
 +  // tail (how OS::Allocate trims an aligned reservation) gives the whole
 +  // pages it leaves back to the kernel at once, not when the rest goes.
 +  uintptr_t held_start;
@@ -62,26 +103,28 @@
  
  ArosMapping* g_aros_mappings = nullptr;
 +
-+// JIT code pages, provided by v8.library or the embedder's glue
-+// (<aros/apple/jit.h>); V8 never includes the kernel headers. Only AArch64
-+// AROS has them: x86-64 AROS memory is executable as allocated.
++// Reserved address space and JIT code pages, provided by v8.library or the
++// embedder's glue (<aros/apple/jit.h>); V8 never includes the kernel headers.
++// Only AArch64 AROS has them: x86-64 AROS memory is executable as allocated.
 +#if V8_HAS_AROS_JIT_WRITE_PROTECT
++extern "C" void* __aros_v8_reserve(size_t size);
 +extern "C" void* __aros_v8_jit_alloc(size_t size);
 +extern "C" void __aros_v8_jit_free(void* address, size_t size);
 +extern "C" int __aros_v8_jit_protect(void* address, size_t size, int read,
 +                                     int write, int execute);
 +#endif
 +
-+void* ArosJitAlloc(size_t size) {
++void* ArosReserve(size_t size, bool code) {
 +#if V8_HAS_AROS_JIT_WRITE_PROTECT
-+  return __aros_v8_jit_alloc(size);
++  return code ? __aros_v8_jit_alloc(size) : __aros_v8_reserve(size);
 +#else
 +  USE(size);
++  USE(code);
 +  return nullptr;
 +#endif
 +}
 +
-+void ArosJitFree(void* address, size_t size) {
++void ArosFreeReserved(void* address, size_t size) {
 +#if V8_HAS_AROS_JIT_WRITE_PROTECT
 +  __aros_v8_jit_free(address, size);
 +#else
@@ -90,7 +133,7 @@
 +#endif
 +}
 +
-+bool ArosJitProtect(void* address, size_t size, int prot) {
++bool ArosProtectReserved(void* address, size_t size, int prot) {
 +#if V8_HAS_AROS_JIT_WRITE_PROTECT
 +  return __aros_v8_jit_protect(address, size, (prot & PROT_READ) != 0,
 +                               (prot & PROT_WRITE) != 0,
@@ -106,55 +149,56 @@
  volatile unsigned char g_aros_mappings_lock = 0;
  
  void LockArosMappings() {
-@@ -168,6 +220,32 @@
+@@ -168,6 +225,33 @@
    __atomic_clear(&g_aros_mappings_lock, __ATOMIC_RELEASE);
  }
  
-+// Whether an address lies in a JIT mapping. Those pages are executable and,
-+// under the SPRR switch, writable only inside a write scope: the shim never
-+// stores into them on V8's behalf (discard, decommit).
-+uintptr_t g_aros_jit_low = UINTPTR_MAX;
-+uintptr_t g_aros_jit_high = 0;
++// Whether an address lies in a reserved mapping, or in one for code. Those
++// pages may have no memory behind them, and code pages are writable only
++// inside a write scope under the SPRR switch: the shim never stores into them
++// on V8's behalf (discard, decommit).
++uintptr_t g_aros_reserved_low = UINTPTR_MAX;
++uintptr_t g_aros_reserved_high = 0;
 +
-+bool IsArosJitAddress(const void* address) {
++bool IsArosReservedAddress(const void* address, bool code = false) {
 +  uintptr_t start = reinterpret_cast<uintptr_t>(address);
-+  if (start < __atomic_load_n(&g_aros_jit_low, __ATOMIC_ACQUIRE) ||
-+      start >= __atomic_load_n(&g_aros_jit_high, __ATOMIC_ACQUIRE)) {
++  if (start < __atomic_load_n(&g_aros_reserved_low, __ATOMIC_ACQUIRE) ||
++      start >= __atomic_load_n(&g_aros_reserved_high, __ATOMIC_ACQUIRE)) {
 +    return false;
 +  }
-+  bool jit = false;
++  bool found = false;
 +  LockArosMappings();
 +  for (ArosMapping* mapping = g_aros_mappings; mapping;
 +       mapping = mapping->next) {
 +    if (start >= mapping->mapping_start &&
 +        start < mapping->mapping_start + mapping->mapping_size) {
-+      jit = mapping->jit;
++      found = mapping->reserved && (mapping->code || !code);
 +      break;
 +    }
 +  }
 +  UnlockArosMappings();
-+  return jit;
++  return found;
 +}
 +
  bool TransferArosFile(int fd, off_t offset, void* data, size_t size,
                        bool write_back) {
    LockArosMappings();
-@@ -214,8 +292,13 @@
+@@ -214,8 +298,13 @@
        if (!TransferArosFile(fd, offset, address, size, false)) {
          return MAP_FAILED;
        }
 -    } else {
-+    } else if (!IsArosJitAddress(address)) {
++    } else if (!IsArosReservedAddress(address)) {
        memset(address, 0, size);
-+    } else if (!ArosJitProtect(address, size, prot)) {
-+      // A JIT mapping's pages are given back when made inaccessible and
++    } else if (!ArosProtectReserved(address, size, prot)) {
++      // A reserved mapping's pages are given back when made inaccessible and
 +      // come back cleared (MEMF_RESERVE): the fresh mapping POSIX promises.
 +      errno = ENOMEM;
 +      return MAP_FAILED;
      }
      return address;
    }
-@@ -225,7 +308,7 @@
+@@ -225,7 +314,7 @@
      errno = ENOMEM;
      return MAP_FAILED;
    }
@@ -163,7 +207,7 @@
    if (size >= 1024 * 1024 && ::getenv("AROS_V8_MEMORY_TRACE")) {
      char trace[160];
      snprintf(trace, sizeof(trace),
-@@ -233,26 +316,50 @@
+@@ -233,26 +322,53 @@
               static_cast<void*>(FindTask(nullptr)), size, prot, flags);
      ArosMemoryTrace(trace);
    }
@@ -171,20 +215,23 @@
 -  if (!raw) {
 -    errno = ENOMEM;
 -    return MAP_FAILED;
-+  size_t raw_size;
-+  void* raw;
++  size_t raw_size = (size + kPageSize - 1) & ~(kPageSize - 1);
++  void* raw = nullptr;
 +  uintptr_t mapping_start;
-+  if (jit) {
-+    raw_size = (size + kPageSize - 1) & ~(kPageSize - 1);
-+    raw = ArosJitAlloc(raw_size);
++  // Memory asked for without access is address space: tables and cages of
++  // hundreds of megabytes, of which V8 opens a few. A kernel that cannot
++  // reserve leaves ordinary memory for it, as before.
++  if (jit || (prot == PROT_NONE && fd < 0)) raw = ArosReserve(raw_size, jit);
++  const bool reserved = jit || raw != nullptr;
++  if (reserved) {
 +    if (!raw) {
 +      errno = ENOMEM;
 +      return MAP_FAILED;
 +    }
 +    // The pages are reserved, not backed: their protection commits them
 +    // (KrnSetProtection), so a mapping made accessible gets it now.
-+    if (prot != PROT_NONE && !ArosJitProtect(raw, raw_size, prot)) {
-+      ArosJitFree(raw, raw_size);
++    if (prot != PROT_NONE && !ArosProtectReserved(raw, raw_size, prot)) {
++      ArosFreeReserved(raw, raw_size);
 +      errno = ENOMEM;
 +      return MAP_FAILED;
 +    }
@@ -207,7 +254,7 @@
        !TransferArosFile(fd, offset, reinterpret_cast<void*>(mapping_start),
                          size, false)) {
 -    FreeMem(raw, raw_size);
-+    FreeMem(raw, raw_size);  // never a JIT mapping: those take no file
++    FreeMem(raw, raw_size);  // never a reserved mapping: those take no file
      return MAP_FAILED;
    }
  
@@ -215,19 +262,20 @@
        AllocMem(sizeof(ArosMapping), MEMF_PUBLIC | MEMF_CLEAR));
    if (!mapping) {
 -    FreeMem(raw, raw_size);
-+    if (jit) {
-+      ArosJitFree(raw, raw_size);
++    if (reserved) {
++      ArosFreeReserved(raw, raw_size);
 +    } else {
 +      FreeMem(raw, raw_size);
 +    }
      errno = ENOMEM;
      return MAP_FAILED;
    }
-@@ -262,12 +369,24 @@
+@@ -262,12 +378,25 @@
    mapping->mapping_size = size;
    mapping->live_start = mapping_start;
    mapping->live_end = mapping_start + size;
-+  mapping->jit = jit;
++  mapping->reserved = reserved;
++  mapping->code = jit;
 +  mapping->held_start = mapping_start;
 +  mapping->held_end = mapping_start + raw_size;
    mapping->fd = fd;
@@ -236,27 +284,27 @@
        fd >= 0 && (flags & MAP_SHARED) != 0 && (prot & PROT_WRITE) != 0;
  
    LockArosMappings();
-+  if (jit) {
++  if (reserved) {
 +    const uintptr_t high = mapping_start + raw_size;
-+    if (mapping_start < g_aros_jit_low) {
-+      __atomic_store_n(&g_aros_jit_low, mapping_start, __ATOMIC_RELEASE);
++    if (mapping_start < g_aros_reserved_low) {
++      __atomic_store_n(&g_aros_reserved_low, mapping_start, __ATOMIC_RELEASE);
 +    }
-+    if (high > g_aros_jit_high) {
-+      __atomic_store_n(&g_aros_jit_high, high, __ATOMIC_RELEASE);
++    if (high > g_aros_reserved_high) {
++      __atomic_store_n(&g_aros_reserved_high, high, __ATOMIC_RELEASE);
 +    }
 +  }
    mapping->next = g_aros_mappings;
    g_aros_mappings = mapping;
    UnlockArosMappings();
-@@ -299,7 +418,25 @@
+@@ -299,7 +428,25 @@
        }
  
        if (mapping->live_start < mapping->live_end) {
 +        uintptr_t head = 0, head_size = 0, tail = 0, tail_size = 0;
-+        if (mapping->jit) {
-+          constexpr uintptr_t kJitPage = 4096;
-+          uintptr_t low = mapping->live_start & ~(kJitPage - 1);
-+          uintptr_t high = (mapping->live_end + kJitPage - 1) & ~(kJitPage - 1);
++        if (mapping->reserved) {
++          constexpr uintptr_t kPage = 4096;
++          uintptr_t low = mapping->live_start & ~(kPage - 1);
++          uintptr_t high = (mapping->live_end + kPage - 1) & ~(kPage - 1);
 +          if (low > mapping->held_start) {
 +            head = mapping->held_start;
 +            head_size = low - head;
@@ -269,19 +317,19 @@
 +          }
 +        }
          UnlockArosMappings();
-+        if (head_size) ArosJitFree(reinterpret_cast<void*>(head), head_size);
-+        if (tail_size) ArosJitFree(reinterpret_cast<void*>(tail), tail_size);
++        if (head_size) ArosFreeReserved(reinterpret_cast<void*>(head), head_size);
++        if (tail_size) ArosFreeReserved(reinterpret_cast<void*>(tail), tail_size);
          return 0;
        }
  
-@@ -310,7 +447,14 @@
+@@ -310,7 +457,14 @@
                           reinterpret_cast<void*>(mapping->mapping_start),
                           mapping->mapping_size, true);
        }
 -      FreeMem(mapping->raw, mapping->raw_size);
-+      if (mapping->jit) {
++      if (mapping->reserved) {
 +        if (mapping->held_start < mapping->held_end) {
-+          ArosJitFree(reinterpret_cast<void*>(mapping->held_start),
++          ArosFreeReserved(reinterpret_cast<void*>(mapping->held_start),
 +                      mapping->held_end - mapping->held_start);
 +        }
 +      } else {
@@ -290,20 +338,20 @@
        FreeMem(mapping, sizeof(ArosMapping));
        return 0;
      }
-@@ -321,14 +465,21 @@
+@@ -321,14 +475,21 @@
  }
  
  int ArosMprotect(void* address, size_t size, int prot) {
 -  USE(address);
 -  USE(size);
 -  USE(prot);
-+  // Only JIT mappings have changeable permissions; the rest of V8's memory
-+  // is ordinary read-write RAM whatever it asks for.
-+  if (size == 0 || !IsArosJitAddress(address)) return 0;
++  // Only reserved mappings have changeable permissions; the rest of V8's
++  // memory is ordinary read-write RAM whatever it asks for.
++  if (size == 0 || !IsArosReservedAddress(address)) return 0;
 +  // Writable and executable together is the JIT permission: executable,
 +  // and writable while the task has switched to writing.
-+  if (!ArosJitProtect(address, size, prot)) {
-+    errno = EACCES;
++  if (!ArosProtectReserved(address, size, prot)) {
++    errno = ENOMEM;  // no memory to back the pages
 +    return -1;
 +  }
    return 0;
@@ -312,11 +360,11 @@
  int ArosMadvise(void* address, size_t size, int advice) {
 -  if (advice == MADV_DONTNEED || advice == MADV_FREE) {
 +  if ((advice == MADV_DONTNEED || advice == MADV_FREE) &&
-+      !IsArosJitAddress(address)) {
++      !IsArosReservedAddress(address)) {
      memset(address, 0, size);
    }
    return 0;
-@@ -395,6 +546,13 @@
+@@ -395,6 +556,13 @@
      flags |= MAP_JIT;
    }
  #endif  // V8_OS_DARWIN
@@ -330,7 +378,20 @@
    return flags;
  }
  
-@@ -964,6 +1122,11 @@
+@@ -873,6 +1041,12 @@
+   while (madvise(address, size, MADV_FREE_REUSE) == -1 && errno == EAGAIN) {
+   }
+ #endif  // defined(V8_OS_DARWIN)
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++  // Reserved pages get their memory here, as on Windows.
++  if (IsArosReservedAddress(address)) {
++    return SetPermissions(address, size, access);
++  }
++#endif
+   return true;
+ }
+ 
+@@ -964,6 +1138,11 @@
    }
  
    void* reservation = Allocate(hint, size, alignment, permission, handle);
@@ -342,17 +403,20 @@
    if (!reservation && permission == MemoryPermission::kNoAccessWillJitLater) {
      // Retry without MAP_JIT, for example in case we are running on an old OS X.
      permission = MemoryPermission::kNoAccess;
-@@ -1828,5 +1991,10 @@
+@@ -1826,6 +2005,13 @@
+ #undef MAP_NORESERVE
+ #undef MAP_FAILED
  #undef MADV_DONTNEED
- #endif
- 
-+#if V8_HAS_AROS_JIT_WRITE_PROTECT
-+bool ArosIsJitAddress(const void* address);
-+bool ArosIsJitAddress(const void* address) { return IsArosJitAddress(address); }
 +#endif
 +
++#if V8_HAS_AROS_JIT_WRITE_PROTECT
++bool ArosIsJitAddress(const void* address);
++bool ArosIsJitAddress(const void* address) {
++  return IsArosReservedAddress(address, true);
++}
+ #endif
+ 
  }  // namespace base
- }  // namespace v8
 --- a/src/common/code-memory-access-inl.h
 +++ b/src/common/code-memory-access-inl.h
 @@ -348,6 +348,21 @@
@@ -390,6 +454,19 @@
      !(defined(V8_COMPRESS_POINTERS) && !defined(V8_EXTERNAL_CODE_SPACE))
  #define V8_HEAP_USE_PTHREAD_JIT_WRITE_PROTECT true
  #else
+--- a/src/heap/code-range.cc
++++ b/src/heap/code-range.cc
+@@ -383,7 +383,9 @@
+ // required for recommit.
+ // iOS cannot adjust page permissions for MAP_JIT'd pages, they are set as RWX
+ // at the start.
+-#if !defined(V8_OS_WIN) && !defined(V8_OS_IOS)
++// AROS backs pages when they are made accessible: do as Windows does.
++#if !defined(V8_OS_WIN) && !defined(V8_OS_IOS) && \
++    !V8_HAS_AROS_JIT_WRITE_PROTECT
+   if (params.page_initialization_mode ==
+       base::PageInitializationMode::kRecommitOnly) {
+     void* base = reinterpret_cast<void*>(page_allocator_->begin() +
 --- a/src/init/v8.cc
 +++ b/src/init/v8.cc
 @@ -53,6 +53,12 @@
@@ -520,3 +597,16 @@
      }
    }
    static base::LeakyObject<base::PageAllocator> default_page_allocator;
+--- a/src/wasm/wasm-code-manager.cc
++++ b/src/wasm/wasm-code-manager.cc
+@@ -2341,7 +2341,9 @@
+   // required for recommit.
+   // iOS cannot adjust page permissions for MAP_JIT'd pages, they are set as RWX
+   // at the start.
+-#if !defined(V8_OS_WIN) && !defined(V8_OS_IOS)
++  // AROS backs pages when they are made accessible: do as Windows does.
++#if !defined(V8_OS_WIN) && !defined(V8_OS_IOS) && \
++    !V8_HAS_AROS_JIT_WRITE_PROTECT
+   bool success = false;
+   if (MemoryProtectionKeysEnabled()) {
+ #if V8_HAS_PKU_JIT_WRITE_PROTECT

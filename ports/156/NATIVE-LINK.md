@@ -33,6 +33,13 @@ resolved in-image branch relocations. Preserve writable data, zero-fill
 storage and per-thread data separately. Restore the AROS TLS descriptor
 sequence after LLD resolves it for a standalone executable.
 
+The engine link drops the functions nothing reaches, folds identical ones
+and leaves out the unwind tables: 415 MB in memory became 301 MB. AROS loads
+a module whole, so this is memory in use, not file size. The objects are
+compiled without a section for each function, because the AROS branch of
+`build/config/compiler/BUILD.gn` excludes `-ffunction-sections`; a build with
+it should drop more.
+
 The only accepted GOT references here are absent weak C++ TLS initializers.
 The browser and engine use LLD's resolved zero slots. The smaller resident
 V8 link uses an aligned zero slot in BSS. Any other GOT use needs review.

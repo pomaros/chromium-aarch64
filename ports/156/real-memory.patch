@@ -1,0 +1,245 @@
+--- a/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_aros.h
++++ b/base/allocator/partition_allocator/src/partition_alloc/page_allocator_internals_aros.h
+@@ -93,6 +93,70 @@
+   }
+ }
+ 
++#ifndef MEMF_RESERVE
++#define MEMF_RESERVE (1L << 14)
++#endif
++
++// Reserved pages: addresses with no memory behind them. Granting access
++// commits cleared pages, removing all access gives them back. They lie in a
++// part of the address space no other memory uses, so the range reached so far
++// tells them apart.
++std::atomic<uintptr_t> s_reservedLow{std::numeric_limits<uintptr_t>::max()};
++std::atomic<uintptr_t> s_reservedHigh{0};
++
++KRN_PageProtect ReservedPagesOperation(APTR KernelBase) {
++  // Without the operation that reports a failure there are no such pages.
++  const IPTR operation = KrnGetSystemAttr(KATTR_PageProtect);
++  return operation == static_cast<IPTR>(-1)
++             ? nullptr
++             : reinterpret_cast<KRN_PageProtect>(operation);
++}
++
++bool IsReservedPages(uintptr_t address) {
++  return address >= s_reservedLow.load(std::memory_order_acquire) &&
++         address < s_reservedHigh.load(std::memory_order_acquire);
++}
++
++// False when the memory to commit has run out.
++bool ProtectReservedPages(APTR KernelBase,
++                          uintptr_t address,
++                          size_t length,
++                          KRN_MapAttr flags) {
++  constexpr size_t kMaxChunk =
++      static_cast<size_t>(std::numeric_limits<uint32_t>::max()) & ~size_t{4095};
++  const KRN_PageProtect protect = ReservedPagesOperation(KernelBase);
++  while (length) {
++    const size_t chunk = std::min(length, kMaxChunk);
++    if (!protect(reinterpret_cast<void*>(address), static_cast<uint32_t>(chunk),
++                 flags)) {
++      return false;
++    }
++    address += chunk;
++    length -= chunk;
++  }
++  return true;
++}
++
++void* ReservePages(APTR KernelBase, size_t length, ULONG executable) {
++  if (!ReservedPagesOperation(KernelBase)) {
++    return nullptr;
++  }
++  void* result =
++      KrnAllocPages(nullptr, length, MEMF_PUBLIC | MEMF_RESERVE | executable);
++  const uintptr_t start = reinterpret_cast<uintptr_t>(result);
++  if (!result) {
++    return nullptr;
++  }
++  uintptr_t low = s_reservedLow.load(std::memory_order_relaxed);
++  while (start < low && !s_reservedLow.compare_exchange_weak(low, start)) {
++  }
++  uintptr_t high = s_reservedHigh.load(std::memory_order_relaxed);
++  while (start + length > high &&
++         !s_reservedHigh.compare_exchange_weak(high, start + length)) {
++  }
++  return result;
++}
++
+ // Four independently protected superpages share one aligned Exec block.
+ // No part of a live backing block is ever returned through FreeMem/AllocAbs.
+ constexpr size_t kArosArenaSlotSize = 2 * 1024 * 1024;
+@@ -408,6 +472,19 @@
+   // be reshaped outside the list lock.
+   if (found && found->exec_owned) {
+     ReleaseTrimmedExecSlack(found, result, trim_length, accessibility);
++  } else if (found && IsReservedPages(result) && GetAccessFlags(accessibility)) {
++    // The slack keeps its addresses and gives its memory back.
++    APTR KernelBase = OpenKernelResource();
++    const uintptr_t end = base_address + base_length;
++    if (result > base_address) {
++      ProtectReservedPages(KernelBase, base_address, result - base_address,
++                           static_cast<KRN_MapAttr>(0));
++    }
++    if (end > result + trim_length) {
++      ProtectReservedPages(KernelBase, result + trim_length,
++                           end - result - trim_length,
++                           static_cast<KRN_MapAttr>(0));
++    }
+   }
+   return found != nullptr;
+ }
+@@ -518,6 +595,8 @@
+ 
+ }  // namespace
+ 
++void FreePagesInternal(uintptr_t address, size_t length);
++
+ uintptr_t SystemAllocPagesInternal(
+     uintptr_t hint,
+     size_t length,
+@@ -552,6 +631,32 @@
+   // large unhinted reservations. Go straight to the tracked Exec bridge for
+   // those requests instead of paying for a known-failing kernel probe.
+   const bool skip_kernel_anonymous_probe = !hint && log_request;
++#if PA_BUILDFLAG(HAS_64_BIT_POINTERS)
++  const bool any_address = true;
++#else
++  // The pool bitmap ends below the reserved pages.
++  const bool any_address = tag != PageTag::kPartitionAlloc;
++#endif
++  if (!hint && any_address) {
++    void* pages = ReservePages(KernelBase, length, flags & MEMF_EXECUTABLE);
++    if (pages) {
++      const uintptr_t start = reinterpret_cast<uintptr_t>(pages);
++      const bool tracked = TrackPageAllocation(start, length, start, length,
++                                               pages, length, false);
++      if (tracked && (!protection || ProtectReservedPages(KernelBase, start,
++                                                          length, protection))) {
++        s_allocPageErrorCode = 0;
++        return start;
++      }
++      if (tracked) {
++        FreePagesInternal(start, length);
++      } else {
++        KrnFreePages(pages, length);
++      }
++      s_allocPageErrorCode = ENOMEM;
++      return 0;
++    }
++  }
+   void* result = skip_kernel_anonymous_probe
+                      ? nullptr
+                      : KrnAllocPages(reinterpret_cast<void*>(hint), length,
+@@ -637,6 +742,10 @@
+   if (!KernelBase) {
+     return false;
+   }
++  if (IsReservedPages(address)) {
++    return ProtectReservedPages(KernelBase, address, length,
++                                GetAccessFlags(accessibility));
++  }
+   SetProtection(KernelBase, address, length, GetAccessFlags(accessibility));
+   TracePageEvent("set-access", address, length, GetAccessFlags(accessibility));
+   return true;
+@@ -679,6 +788,13 @@
+     return;
+   }
+ 
++  if (IsReservedPages(address)) {
++    // Never make them accessible first: that would back every page.
++    KrnFreePages(record->allocation_base, record->allocation_length);
++    FreeMem(record, sizeof(PageAllocationRecord));
++    return;
++  }
++
+   // The pages go back to a pool whose memory is executable by default (the
+   // hosted RAM block is mapped RWX, the ELF loader puts code anywhere); leave
+   // them as they were found, or the next program loaded into them faults on
+@@ -736,6 +852,11 @@
+   APTR KernelBase = OpenKernelResource();
+   PA_CHECK(KernelBase);
+   TracePageEvent("decommit", address, length, 0);
++  if (IsReservedPages(address)) {
++    PA_CHECK(ProtectReservedPages(KernelBase, address, length,
++                                  static_cast<KRN_MapAttr>(0)));
++    return;
++  }
+   SetProtection(KernelBase, address, length,
+                 static_cast<KRN_MapAttr>(MAP_Readable | MAP_Writable));
+   std::memset(reinterpret_cast<void*>(address), 0, length);
+@@ -757,6 +878,11 @@
+     PageAccessibilityDisposition) {
+   APTR KernelBase = OpenKernelResource();
+   PA_CHECK(KernelBase);
++  if (IsReservedPages(address)) {
++    PA_CHECK(ProtectReservedPages(KernelBase, address, length,
++                                  GetAccessFlags(accessibility)));
++    return;
++  }
+   SetProtection(KernelBase, address, length,
+                 static_cast<KRN_MapAttr>(MAP_Readable | MAP_Writable));
+   std::memset(reinterpret_cast<void*>(address), 0, length);
+@@ -772,6 +898,10 @@
+   if (!KernelBase) {
+     return false;
+   }
++  if (IsReservedPages(address)) {
++    return ProtectReservedPages(KernelBase, address, length,
++                                GetAccessFlags(accessibility));
++  }
+   SetProtection(KernelBase, address, length,
+                 static_cast<KRN_MapAttr>(MAP_Readable | MAP_Writable));
+   std::memset(reinterpret_cast<void*>(address), 0, length);
+--- a/content/browser/gpu/gpu_process_host.cc
++++ b/content/browser/gpu/gpu_process_host.cc
+@@ -978,6 +978,10 @@
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+     // WGL needs to create its own window and pump messages on it.
+     options.message_pump_type = base::MessagePumpType::UI;
++#endif
++#if BUILDFLAG(IS_AROS)
++    // The shader compilers recurse on this thread.
++    options.stack_size = 2 * 1024 * 1024;
+ #endif
+     options.thread_type = base::ThreadType::kPresentation;
+     in_process_gpu_thread_->StartWithOptions(std::move(options));
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -2105,6 +2105,10 @@
+     // We can't have multiple UI loops on Linux and Android, so we don't support
+     // in-process plugins.
+     options.message_pump_type = base::MessagePumpType::DEFAULT;
++#endif
++#if BUILDFLAG(IS_AROS)
++    // V8 lets scripts use almost 1 MiB of this thread's stack.
++    options.stack_size = 2 * 1024 * 1024;
+ #endif
+     // As for execution sequence, this callback should have no any dependency
+     // on starting in-process-render-thread.
+--- a/services/network/public/cpp/loading_params.cc
++++ b/services/network/public/cpp/loading_params.cc
+@@ -13,7 +13,12 @@
+ namespace {
+ 
+ // The default Mojo ring buffer size, used to send the content body.
++#if BUILDFLAG(IS_AROS)
++// The whole pipe is real memory as soon as it exists, one for each request.
++constexpr uint32_t kDefaultDataPipeAllocationSize = 256 * 1024;
++#else
+ constexpr uint32_t kDefaultDataPipeAllocationSize = 512 * 1024;
++#endif
+ 
+ // The larger ring buffer size, used primarily for network::URLLoader loads.
+ // This value was optimized via Finch: see crbug.com/1041006.
+@@ -29,7 +34,7 @@
+ }  // namespace
+ 
+ uint32_t GetDataPipeDefaultAllocationSize(DataPipeAllocationSize option) {
+-#if BUILDFLAG(IS_CHROMEOS) || defined(ARCH_CPU_32_BITS)
++#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_AROS) || defined(ARCH_CPU_32_BITS)
+   // TODO(crbug.com/1306998): ChromeOS experiences a much higher OOM crash
+   // rate if the larger data pipe size is used.
+   //
