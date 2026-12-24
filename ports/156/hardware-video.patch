@@ -18,16 +18,17 @@ index f97b5a3..9c9bd33 100644
        "vpx_video_decoder.cc",
 diff --git a/media/filters/aros_video_decoder.cc b/media/filters/aros_video_decoder.cc
 new file mode 100644
-index 0000000..0ef041c
+index 0000000..d86a1bb
 --- /dev/null
 +++ b/media/filters/aros_video_decoder.cc
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,298 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 John Knipper
 +
 +#include "media/filters/aros_video_decoder.h"
 +
 +#include <utility>
++#include <vector>
 +
 +#include "base/functional/bind.h"
 +#include "base/logging.h"
@@ -68,14 +69,34 @@ index 0000000..0ef041c
 +  }
 +}
 +
++ULONG CodecOf(const VideoDecoderConfig& config) {
++  return config.codec() == VideoCodec::kH264 ? VDCODEC_H264
++                                             : VDCODEC_VP9_PROFILE0;
++}
++
++bool IsSupportedProfile(const VideoDecoderConfig& config) {
++  switch (config.codec()) {
++    case VideoCodec::kVP9:
++      return config.profile() == VP9PROFILE_PROFILE0;
++    case VideoCodec::kH264:
++      return config.profile() == H264PROFILE_BASELINE ||
++             config.profile() == H264PROFILE_MAIN ||
++             config.profile() == H264PROFILE_HIGH;
++    default:
++      return false;
++  }
++}
++
 +DecoderStatus::Codes CheckConfig(const VideoDecoderConfig& config) {
 +  if (!config.IsValidConfig())
 +    return DecoderStatus::Codes::kUnsupportedConfig;
 +  if (config.is_encrypted())
 +    return DecoderStatus::Codes::kUnsupportedEncryptionMode;
-+  if (config.codec() != VideoCodec::kVP9)
++  if (config.codec() != VideoCodec::kVP9 &&
++      config.codec() != VideoCodec::kH264) {
 +    return DecoderStatus::Codes::kUnsupportedCodec;
-+  if (config.profile() != VP9PROFILE_PROFILE0)
++  }
++  if (!IsSupportedProfile(config))
 +    return DecoderStatus::Codes::kUnsupportedProfile;
 +  // The transparency of a VP9 video is a second stream beside the packets.
 +  if (config.alpha_mode() != VideoDecoderConfig::AlphaMode::kIsOpaque)
@@ -129,8 +150,13 @@ index 0000000..0ef041c
 +  }
 +
 +  DecoderStatus Open(const VideoDecoderConfig& config, OutputCB output_cb) {
++    const bool same_codec = CodecOf(config) == CodecOf(config_);
 +    config_ = config;
 +    output_cb_ = std::move(output_cb);
++    if (decoder_ && !same_codec) {
++      __CloseVideoDecoder_WB(library_, decoder_);
++      decoder_ = nullptr;
++    }
 +    if (decoder_) {
 +      __FlushVideoDecoder_WB(library_, decoder_);
 +      return DecoderStatus::Codes::kOk;
@@ -140,7 +166,7 @@ index 0000000..0ef041c
 +    if (!library_)
 +      return DecoderStatus::Codes::kUnsupportedConfig;
 +    LONG result = VDERR_UNSUPPORTED;
-+    decoder_ = __OpenVideoDecoder_WB(library_, VDCODEC_VP9_PROFILE0, &result);
++    decoder_ = __OpenVideoDecoder_WB(library_, CodecOf(config_), &result);
 +    if (!decoder_) {
 +      LOG(INFO) << "[Chromium:AROS:VIDEO] hardware not available: " << result;
 +      return StatusOf(result ? result : VDERR_UNSUPPORTED);
@@ -153,24 +179,28 @@ index 0000000..0ef041c
 +  DecoderStatus Decode(scoped_refptr<DecoderBuffer> buffer) {
 +    if (!decoder_)
 +      return DecoderStatus::Codes::kNotInitialized;
-+    // Every picture has left with its packet: nothing waits for the end.
-+    if (buffer->end_of_stream())
-+      return DecoderStatus::Codes::kOk;
-+    if (buffer->decrypt_config())
-+      return DecoderStatus::Codes::kUnsupportedEncryptionMode;
-+    timestamp_ = buffer->timestamp();
-+    const auto data = base::span(*buffer);
-+    const LONG result = __DecodeVideoPacket_WB(
-+        library_, decoder_, data.data(), data.size(), &Core::Show, this);
-+    // One packet shows one picture, the last, whatever a superframe holds.
-+    auto frame = std::exchange(frame_, nullptr);
++    LONG result;
++    if (buffer->end_of_stream()) {
++      result = __DecodeVideoPacket_WB(library_, decoder_, nullptr, &Core::Show,
++                                      this);
++    } else {
++      if (buffer->decrypt_config())
++        return DecoderStatus::Codes::kUnsupportedEncryptionMode;
++      const auto data = base::span(*buffer);
++      const VideoPacket packet = {
++          data.data(), static_cast<ULONG>(data.size()),
++          static_cast<UQUAD>(buffer->timestamp().InMicroseconds())};
++      result = __DecodeVideoPacket_WB(library_, decoder_, &packet, &Core::Show,
++                                      this);
++    }
++    auto frames = std::exchange(frames_, {});
 +    if (result) {
 +      LOG(ERROR) << "[Chromium:AROS:VIDEO] " << result << " "
 +                 << reinterpret_cast<const char*>(
 +                        __VideoDecoderReason_WB(library_, decoder_));
 +      return StatusOf(result);
 +    }
-+    if (frame)
++    for (auto& frame : frames)
 +      output_cb_.Run(std::move(frame));
 +    return DecoderStatus::Codes::kOk;
 +  }
@@ -189,20 +219,27 @@ index 0000000..0ef041c
 +    const int width = picture.vp_Width, height = picture.vp_Height;
 +    const gfx::Rect visible(width, height);
 +    const gfx::Size coded((width + 1) & ~1, (height + 1) & ~1);
-+    frame_ = pool_.CreateFrame(PIXEL_FORMAT_NV12, coded, visible,
++    // Pictures come in display order, so not always with their own packet.
++    const auto timestamp =
++        base::Microseconds(static_cast<int64_t>(picture.vp_Tag));
++    auto frame = pool_.CreateFrame(PIXEL_FORMAT_NV12, coded, visible,
 +                               config_.aspect_ratio().GetNaturalSize(visible),
-+                               timestamp_);
-+    if (!frame_)
++                               timestamp);
++    if (!frame)
 +      return false;
 +    libyuv::CopyPlane(picture.vp_Luma, picture.vp_Pitch,
-+                      frame_->GetWritableVisibleData(VideoFrame::Plane::kY),
-+                      frame_->stride(VideoFrame::Plane::kY), width, height);
++                      frame->GetWritableVisibleData(VideoFrame::Plane::kY),
++                      frame->stride(VideoFrame::Plane::kY), width, height);
 +    libyuv::CopyPlane(picture.vp_Chroma, picture.vp_Pitch,
-+                      frame_->GetWritableVisibleData(VideoFrame::Plane::kUV),
-+                      frame_->stride(VideoFrame::Plane::kUV), coded.width(),
++                      frame->GetWritableVisibleData(VideoFrame::Plane::kUV),
++                      frame->stride(VideoFrame::Plane::kUV), coded.width(),
 +                      coded.height() / 2);
-+    frame_->set_color_space(ColorSpaceOf(config_, picture));
-+    frame_->metadata().power_efficient = true;
++    frame->set_color_space(ColorSpaceOf(config_, picture));
++    frame->metadata().power_efficient = true;
++    // One packet shows one picture, the last, whatever a superframe holds.
++    if (!frames_.empty() && frames_.back()->timestamp() == timestamp)
++      frames_.pop_back();
++    frames_.push_back(std::move(frame));
 +    return true;
 +  }
 +
@@ -211,8 +248,7 @@ index 0000000..0ef041c
 +  VideoDecoderConfig config_;
 +  OutputCB output_cb_;
 +  VideoFramePool pool_;
-+  base::TimeDelta timestamp_;
-+  scoped_refptr<VideoFrame> frame_;
++  std::vector<scoped_refptr<VideoFrame>> frames_;
 +};
 +
 +ArosVideoDecoder::ArosVideoDecoder() = default;
@@ -224,6 +260,11 @@ index 0000000..0ef041c
 +
 +VideoDecoderType ArosVideoDecoder::GetDecoderType() const {
 +  return VideoDecoderType::kUnknown;
++}
++
++bool ArosVideoDecoder::NeedsBitstreamConversion() const {
++  // H.264 with start codes and parameter sets. No effect on VP9.
++  return true;
 +}
 +
 +int ArosVideoDecoder::GetMaxDecodeRequests() const {
@@ -281,10 +322,10 @@ index 0000000..0ef041c
 +}  // namespace media
 diff --git a/media/filters/aros_video_decoder.h b/media/filters/aros_video_decoder.h
 new file mode 100644
-index 0000000..fb02e4f
+index 0000000..a4cfe61
 --- /dev/null
 +++ b/media/filters/aros_video_decoder.h
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,50 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 John Knipper
 +
@@ -320,6 +361,7 @@ index 0000000..fb02e4f
 +                  const WaitingCB& waiting_cb) override;
 +  void Decode(scoped_refptr<DecoderBuffer> buffer, DecodeCB decode_cb) override;
 +  void Reset(base::OnceClosure closure) override;
++  bool NeedsBitstreamConversion() const override;
 +  int GetMaxDecodeRequests() const override;
 +
 + private:

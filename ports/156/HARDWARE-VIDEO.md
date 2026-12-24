@@ -1,6 +1,6 @@
 # Video hardware
 
-Chromium decodes VP9 on the machine's own video hardware through
+Chromium decodes VP9 and H.264 on the machine's own video hardware through
 `videodecoder.library`. The library belongs to the system, not to Chromium: each
 machine brings its own, and any program can use it. This repository has the
 interface and Chromium's side of it, not a library for a particular machine.
@@ -27,9 +27,16 @@ is copied once into a Chromium frame.
 
 ## Write a library for another machine
 
+A library may support one codec only: `OpenVideoDecoder` declines the other.
+
 `DecodeVideoPacket` gets one packet as the container has it. For VP9 that can be
-a superframe with hidden pictures. Call `show` for each picture to display,
-before returning, with a linear NV12 image. Return a result and never wait
+a superframe with hidden pictures. For H.264 it is one access unit with start
+codes (Annex B), and the parameter sets come with the key frames. Call `show` for
+each picture to display, before returning, with a linear NV12 image.
+
+Show pictures in display order. H.264 pictures often leave with a later packet,
+so give each one the tag of its own packet. A call without a packet marks the end
+of the stream: show what is still held. Return a result and never wait
 without a limit: Chromium waits with you.
 
 Refuse in `OpenVideoDecoder` what the hardware cannot do at all, and return
@@ -42,7 +49,9 @@ to the others, and those are decoded in software.
 
 Compare every picture with a software decoder before trying a browser. The
 [VP9 test vectors](https://storage.googleapis.com/downloads.webmproject.org/test/vpx/)
-cover resizing, hidden pictures, tiles and scaled references.
+cover resizing, hidden pictures, tiles and scaled references. For H.264 there are
+the [ITU conformance streams](https://fate-suite.ffmpeg.org/h264-conformance/),
+to compare with ffmpeg.
 
 ## Measured on an M1
 
@@ -51,10 +60,15 @@ Processor use is the whole system, 100 % is one core.
 
 | | Hardware | Dropped | Software | Dropped |
 | --- | ---: | ---: | ---: | ---: |
-| 1280x720 | 26 % | 4 | 48 % | 1 |
-| 1920x1080 | 41 % | 1 | 84 % | 1 |
-| 3840x2160 | 67 % | 2 | 335 % | 17 |
+| VP9 1280x720 | 26 % | 4 | 48 % | 1 |
+| VP9 1920x1080 | 41 % | 1 | 84 % | 1 |
+| VP9 3840x2160 | 67 % | 2 | 335 % | 17 |
+| H.264 1280x720 | 30 % | 3 | 33 % | 3 |
+| H.264 1920x1080 | 31 % | 2 | 47 % | 3 |
+| H.264 3840x2160 | 62 % | 2 | not measured | |
 
-About 850 pictures each. Two 1080p videos and one of 720p together, all at 60
+About 850 pictures each for VP9 and 670 for H.264. Two 1080p videos and one of 720p together, all at 60
 frames per second, take 42 % of one core. The library gives the same pictures as libvpx, bit for
-bit, on these three files and on 30 of libvpx's test vectors.
+bit, on the three VP9 files and on 30 of libvpx's test vectors. For H.264 it gives
+the same pictures as ffmpeg on 99 of the 195 ITU streams. It declines the other
+96: interlaced, more than 8 bits, other chroma formats, slice groups, SP slices.

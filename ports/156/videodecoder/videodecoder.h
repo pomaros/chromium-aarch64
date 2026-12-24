@@ -14,6 +14,7 @@
 
 /* Codecs */
 #define VDCODEC_VP9_PROFILE0 1          /* 8 bits, 4:2:0 */
+#define VDCODEC_H264 2                  /* Baseline to High, 8 bits, 4:2:0, progressive */
 
 /* Results */
 #define VDERR_OK 0
@@ -24,6 +25,15 @@
 #define VDERR_DEVICE 5                  /* the hardware failed and was reset */
 #define VDERR_STOPPED 6                 /* the picture function returned FALSE */
 
+/* What a container holds for one picture: a VP9 frame or superframe, or an
+ * H.264 access unit with start codes (Annex B). Parameter sets go in front of
+ * the first key frame. */
+struct VideoPacket {
+    const UBYTE *vk_Data;
+    ULONG vk_Size;
+    UQUAD vk_Tag;                       /* returned with the picture */
+};
+
 /* One decoded picture, NV12: a luma plane, then one plane of Cb and Cr
  * pairs with half the lines. Rows are vp_Pitch bytes apart. */
 struct VideoPicture {
@@ -32,6 +42,7 @@ struct VideoPicture {
                                         /* 1 BT.709, 6 BT.601, 9 BT.2020, 2 unknown */
     UWORD vp_FullRange;                 /* 0: 16-235, 1: 0-255 */
     const UBYTE *vp_Luma, *vp_Chroma;
+    UQUAD vp_Tag;                       /* of its packet, often an earlier one */
 };
 
 /* Called on the decoding task for each picture to show, in display order.
