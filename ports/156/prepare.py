@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -23,6 +24,41 @@ def git(root, *args):
 def require(ok, message):
     if not ok:
         raise SystemExit(message)
+
+
+def warn(ok, message):
+    """Report a defect that the build tolerates. Takes the arguments of require()."""
+    if not ok:
+        print("WARNING: " + message + "\nThe build continues.", file=sys.stderr, flush=True)
+
+
+def static_tables(compiler, verdict):
+    """Compile the probe as the browser is compiled and pass the result to verdict.
+
+    In C++23, Clang 20.1.0 gives a static table that takes the address of an
+    'extern const T&' the address of the reference variable instead of the
+    address of the object. The table is then a constant that holds 'ptr @ref'.
+    A correct compiler fills it at startup from the value of the reference.
+    The answer is the same with and without --check: it depends on the
+    compiler alone.
+    """
+    probe = HERE / "probes/clang-p2280.cpp"
+    try:
+        run = subprocess.run([compiler, "--target=aarch64-unknown-aros", "-std=c++23", "-O1",
+                              "-S", "-emit-llvm", "-o", "-", probe],
+                             capture_output=True, text=True)
+    except OSError as error:
+        raise SystemExit(f"{compiler} cannot be run: {error.strerror}")
+    require(run.returncode == 0 and "@table" in run.stdout,
+            f"{compiler} cannot compile {probe}\n{run.stderr}")
+    verdict("ptr @ref }" not in run.stdout,
+            f"{compiler} has the static table defect of Clang 20.1.0.\n"
+            "In C++23 a static table that takes the address of an 'extern const T&' holds\n"
+            "the address of the reference variable, not of the object. A browser built\n"
+            "with this compiler relies on the blink-*.patch workarounds, and the tables\n"
+            "of eleven known source files stay wrong: see 'The Clang 20.1.0 static table\n"
+            "defect' in ports/156/README.md. Apply clang-20.1.0-p2280-static-init.diff to\n"
+            "Clang and rebuild it, or name a fixed toolchain with --llvm.")
 
 
 def verify(src, snapshot, web):
@@ -159,6 +195,9 @@ def main():
                  a.tools / "genmodule", a.local / "clang156/bin/clang",
                  a.sdk / "lib/libpthread.a"):
         require(tool.is_file(), "Missing input " + str(tool))
+    # A browser from a compiler with the defect still runs on the seven
+    # blink-*.patch workarounds. Pass require instead of warn to refuse it.
+    static_tables(a.llvm / "bin/clang++", warn)
     parser_header = "third_party/hunspell/src/parsers/textparser.hxx"
     require((src / parser_header).is_file() and
             git(src, "hash-object", parser_header) == git(src, "rev-parse", ":" + parser_header),
@@ -176,12 +215,13 @@ def main():
     require(go.is_file() and "go1.26.6" in subprocess.check_output(
         [go, "version"], text=True).split(), "Provision Dawn's mac-arm64 Go 1.26.6")
     for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch",
-                  "base-libcxx.patch", "skia-user-config.patch", "skia-optional-point.patch",
+                  "base-libcxx.patch", "mojo-clone-vector-bool.patch",
+                  "skia-user-config.patch", "skia-optional-point.patch",
                   "aros-bindgen.patch", "farmhash-arm64.patch", "origin-comparison.patch",
                   "optional-fallbacks.patch", "xr-transform.patch",
                   "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch",
                   "widevine-arm64.patch", "cdm-in-process.patch", "cdm-vp9-profile0.patch", "standalone-profiler.patch",
-                  "ozone-shortcuts.patch", "ozone-keymap.patch",
+                  "ozone-shortcuts.patch", "ozone-keymap.patch", "ozone-opaque-windows.patch",
                   "pa-window.patch", "message-pump-wakeup.patch", "angle-passthrough.patch",
                   "blink-tag-factory.patch", "blink-element-types.patch",
                   "blink-attribute-triggers.patch",

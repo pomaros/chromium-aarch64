@@ -14,8 +14,35 @@ fi
 support=$1
 dest=$4
 assets=src/out/${AROS_CHROMIUM_PROFILE:-chrome}-arm64
+# Licence texts of the port, of the three top-level projects and of the libc++
+# linked into the engine, plus FFmpeg's for the media profile. The projects
+# bundled in Chromium are not covered: their texts belong to the credits page,
+# which this build does not generate. The installed files of the AROS
+# toolchain only refer to LLVM's text: take it from the libc++ release archive.
+llvm=${LLVM_LICENSE:-}
+if [[ ! -f $llvm ]] || ! grep -q 'LLVM Exceptions to the Apache 2.0 License' "$llvm"; then
+    echo "Set LLVM_LICENSE to the LICENSE.TXT of LLVM 20.1.0 with the complete text:" >&2
+    echo "    tar -xf libcxx-20.1.0.src.tar.xz libcxx-20.1.0.src/LICENSE.TXT" >&2
+    exit 2
+fi
+notices=(src/LICENSE:Chromium.txt src/cef/LICENSE.txt:CEF.txt src/v8/LICENSE:V8.txt
+    aros-web/LICENSE:AROS.txt "$llvm:LLVM.txt")
+if [[ ${AROS_CHROMIUM_PROFILE:-chrome} == media ]]; then
+    notices+=(src/third_party/ffmpeg/LICENSE.md:FFmpeg.md
+        src/third_party/ffmpeg/COPYING.LGPLv2.1:LGPL-2.1.txt)
+fi
+for notice in "${notices[@]}"; do
+    if [[ ! -f ${notice%:*} ]]; then
+        echo "Missing licence text ${notice%:*}" >&2
+        exit 2
+    fi
+done
 (cd "$support" && shasum -c support.sha256)
 mkdir "$dest"
+mkdir "$dest/Notices"
+for notice in "${notices[@]}"; do
+    cp "${notice%:*}" "$dest/Notices/${notice##*:}"
+done
 mkdir -p "$dest/CEF/locales"
 cp "$2" "$dest/cef-blink.library"
 cp "$3" "$dest/v8.library"
@@ -48,4 +75,4 @@ Else
 EndIf
 DOS
 (cd "$dest" && shasum -a 256 ./*.library ./CEFHost* ./CEFSubprocess ./Chromium ./CefBrowser ./ServeMedia ./ServeCenc ./ServeWidevine \
-    ./RunHost ./StartChromium CEF/*.pak CEF/icudtl.dat CEF/locales/en-US.pak >preview.sha256)
+    ./RunHost ./StartChromium CEF/*.pak CEF/icudtl.dat CEF/locales/en-US.pak Notices/* >preview.sha256)

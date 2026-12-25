@@ -20,6 +20,6 @@ for unit in v8_bridge.cc std_fix.cpp v8_allocator.cpp engine/isolate-aros.cc \
     "$LLVM/bin/clang++" --target=aarch64-unknown-aros --sysroot="$SDK" -O1 -std=c++23 \
         -mcmodel=large -fno-pic -fno-pie -iquote "$d" -iquote "$d/engine" \
         -I"$d/include" -I"$PWD/src/v8/include" -I"$PWD/src/out/v8-arm64/gen/v8/include" \
-        -DV8_USE_REAL_ENGINE -c "$d/$unit" -o "$out/obj/$(basename "$unit").o"
+        -DV8_GN_HEADER -DV8_USE_REAL_ENGINE -c "$d/$unit" -o "$out/obj/$(basename "$unit").o"
     echo "Compiled $unit"
 done

@@ -43,6 +43,12 @@ it should drop more.
 The only accepted GOT references here are absent weak C++ TLS initializers.
 The browser and engine use LLD's resolved zero slots. The smaller resident
 V8 link uses an aligned zero slot in BSS. Any other GOT use needs review.
+If a link ever stops with `unsupported GOT`, the model to follow is
+`build/aros-aarch64-engine-image.py` in
+[Bo Ståle Kopperud's port](RASPBERRY-PI.md#a-build-from-the-aros-tree), which
+accepts a filled `.got` and gives every filled slot a load-time
+`R_AARCH64_ABS64` relocation, while the zero slots of absent weak symbols stay
+zero.
 These scripts depend on the exact toolchain, layout and upstream pins.
 
 ## AArch64 loader compatibility
@@ -317,12 +323,27 @@ Measure actual execution and latency under load separately.
 
 ## Interactive preview
 
-Run the following command at the workspace root after the links above.
+Run the following commands at the workspace root after the links above.
 The destination must be new. It includes the native Chromium client, CEFHost,
-the engine, resources, launch scripts and a SHA-256 manifest. The standalone
-Chrome binary has a separate entry point and is unnecessary for this test.
+the engine, resources, launch scripts, licence texts and a SHA-256 manifest.
+The standalone Chrome binary has a separate entry point and is unnecessary for
+this test.
+
+The licence texts go to `Notices`: Chromium, CEF, V8, the AROS Public License
+of the port, LLVM for the libc++ inside the engine and, with the media
+profile, the two of FFmpeg. `LLVM_LICENSE` names LLVM's text, which is in the
+[libc++ archive](README.md#prepare-the-workspace) of the browser link. The
+script stops before it creates anything when one of the texts is missing.
+Keep the directory with every copy of the binaries.
+
+`Notices` does not hold the licences of the projects bundled in Chromium
+(Skia, ANGLE, ICU and others): this build has the sample credits page,
+because `generate_about_credits` is off. Add them before you distribute a
+build.
 
 ```sh
+tar -xf /path/to/libcxx-20.1.0.src.tar.xz libcxx-20.1.0.src/LICENSE.TXT
+export LLVM_LICENSE="$PWD/libcxx-20.1.0.src/LICENSE.TXT"
 "$PORT/stage-cef-preview" "$build/support" "$build/engine/cef-blink.library" \
     "$build/v8/v8.library" "$build/preview"
 (cd "$build/preview" && shasum -c preview.sha256)
@@ -345,11 +366,15 @@ replacing the engine. Check the serial log for complete shutdown.
 
 ### Customized built-in element regression test
 
-On AROS ARM64 the generated static HTML type table held addresses of
-exported reference slots. Blink treated them as qualified names when
-registering a customized built-in element. This caused an invalid read
-at `0x4040008` on the first registration in the test VM.
-`blink-element-types.patch` resolves the names while building the map.
+The cause is [a defect of Clang 20.1.0](README.md#the-clang-2010-static-table-defect):
+in C++23 it gave the generated static HTML type table the addresses of the
+reference variables that Blink exports, not of the qualified names they
+refer to. Blink took these variables for qualified names when it registered a
+customized built-in element. This caused an invalid read at `0x4040008` on
+the first registration in the test VM. `blink-element-types.patch` resolves
+the names while building the map. Bo Ståle Kopperud's port, which is built
+with the fixed compiler, does without the patch. The test stays valid either
+way.
 
 In a temporary VM with loopback running, copy `ServeTags` from the support
 build into `BROWSE:` and run the test with no other probe on port 19858.

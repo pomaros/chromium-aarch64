@@ -5,8 +5,37 @@ The patches named here were made against its revision `a6d174d`, so they apply
 to that tree directly. The rest of this repository is not needed for them.
 
 **Nothing on this page has run on a Raspberry Pi.** The patches run on an Apple
-M1. What is said about the Pi comes from reading its kernel in AROS master
+M1, except the two for the Pi's video hardware, which have not run here at
+all. What is said about the Pi comes from reading its kernel in AROS master
 (`d02e9b6ff6`, 22 December 2026).
+
+## A build from the AROS tree
+
+Bo Ståle Kopperud has written a port that builds Chromium 156 inside the AROS
+build tree, with `make ports-networking-apps-chromium`. It is in
+[terminills/chromium-aros-patches](https://github.com/terminills/chromium-aros-patches)
+under `upgrade/156/ports`, in
+[pull request 3](https://github.com/terminills/chromium-aros-patches/pull/3),
+which was open on 25 December 2026. What to know about it:
+
+- It starts from the same revisions as this repository: Terminills' queue at
+  `a6d174d`, and libraries and tools copied from aros-web `e1a3322` with his
+  changes.
+- It is for AArch64 with the AROS LLVM toolchain and libc++, and stops on
+  anything else.
+- It needs a Clang with
+  [his fix for static tables](README.md#the-clang-2010-static-table-defect),
+  and tests the compiler before it fetches anything.
+- The first build fetches about 32 GB of sources.
+- It links the MMAL library of the Raspberry Pi port, for the video decoding
+  [described below](#drawing-and-video-decoding).
+- It draws on the CPU, or with OpenGL after `SetEnv ChromiumGL 1`.
+- The profile is in `RAM:Chromium` and is gone after a reboot.
+- The Widevine patches of this page do not touch the files his overlay
+  changes. The two have not been applied together.
+
+The pull request says it was tested in QEMU (`virt`, 8 cores, 3 GiB) with CPU
+drawing and with OpenGL, and not on physical hardware.
 
 ## What to take
 
@@ -18,6 +47,7 @@ M1. What is said about the Pi comes from reading its kernel in AROS master
 | [cdm-in-process.patch](cdm-in-process.patch) | Two sites can use Widevine at the same time. Without it the second one waits for ever, with no error | As is |
 | [cdm-vp9-profile0.patch](cdm-vp9-profile0.patch) | VP9 with the older Raspberry Pi OS module | Only for that module |
 | [InstallWidevine](../../tools/install-widevine/InstallWidevine.c) | Fetches the module from Google | As is, needs `C:curl` |
+| [ffmpeg-mmal.patch](ffmpeg-mmal.patch), [media-mmal.patch](media-mmal.patch) | H.264 on the video hardware of the 64-bit models up to the Pi 4. Optional and untested, by Bo Ståle Kopperud | Need an SDK with the MMAL library ([below](#drawing-and-video-decoding)) |
 
 ## 1. The kernel
 
@@ -120,11 +150,51 @@ hardware, thanks to Bo Ståle Kopperud's work:
 
 Chromium decodes H.264 with FFmpeg as well, but with its own copy, and it asks
 for the default software decoder: `avcodec_find_decoder` in
-`media/filters/ffmpeg_video_decoder.cc`. **The lead to follow on a Pi 4** is to
-build Chromium's FFmpeg with `h264_mmal` and choose it by name there, with the
-software decoder as the fallback. The decoder can return ordinary YUV 4:2:0
-frames, which is what Chromium expects. Two things need care: it returns frames
-late, and it has a limited number of buffers. Nobody has tried this.
+`media/filters/ffmpeg_video_decoder.cc`. Two patches build `h264_mmal` into
+that copy and choose it by name, with the software decoder as the fallback.
+They are Bo Ståle Kopperud's work, taken unchanged from the overlay of
+[his port](#a-build-from-the-aros-tree). `prepare.py` does not apply them.
+
+| Patch | Apply in | What it does |
+| --- | --- | --- |
+| [ffmpeg-mmal.patch](ffmpeg-mmal.patch) | `src/third_party/ffmpeg` | Compiles `libavcodec/mmaldec.c` for ARM64 when FFmpeg has the Chrome branding, and turns `h264_mmal` on in the configuration and in the list of codecs. In the decoder, packets that the firmware has consumed are freed on the decoder thread: the callback runs on an MMAL task that must not call `free()` |
+| [media-mmal.patch](media-mmal.patch) | `src` | Allows `h264_mmal` by name. For H.264 from Baseline to High, up to 1920x1088, the FFmpeg video decoder tries it first and opens the software decoder when it does not open |
+
+```sh
+git -C src/third_party/ffmpeg apply /path/to/chromium-aarch64/ports/156/ffmpeg-mmal.patch
+git -C src apply /path/to/chromium-aarch64/ports/156/media-mmal.patch
+```
+
+What they need:
+
+- A build with FFmpeg's H.264 decoder, as in the
+  [media profile](README.md#optional-avc-and-aac-build).
+- An SDK with the MMAL library of the Raspberry Pi port: `bcm_host.h` and the
+  headers under `interface/mmal`, and the link libraries `mmal_core`,
+  `mmal_util`, `mmal_vc_client` and `bcm_host`. AROS builds them from
+  `arch/arm-native/soc/broadcom/2708/vchiq/libmmal`, target `linklibs-mmal`.
+  Name the four libraries in the final link of the engine: his port does, the
+  link scripts of this repository do not.
+- On the Pi, `vchiq.library`. Without it the hardware decoder does not open and
+  the software decoder is used.
+
+Keep both patches away from a build for another machine. With
+`ffmpeg-mmal.patch`, FFmpeg no longer compiles without the MMAL headers. With
+`media-mmal.patch` alone, every such H.264 stream first logs a failed attempt,
+`ffmpeg decoder none ... not available`.
+
+Known from reading the code, for whoever tries it:
+
+- Once `h264_mmal` has opened, a later failure has no software fallback.
+- The decoder returns frames late, and it has a limited number of buffers.
+- `mmal_queue_get()` in the AROS library does not accept a null queue, and
+  FFmpeg's decoder passes one when its setup fails early, for example because
+  the firmware refuses the format. A check for null there would avoid a crash.
+
+The pull request lists `h264_mmal` as not tested, because nothing ran on
+physical hardware, and it has not run here. For this repository the two
+patches were only checked to apply, to Terminills' snapshot and to our
+patched tree: there is no SDK with MMAL to compile them with.
 
 The other way in is [`videodecoder.library`](HARDWARE-VIDEO.md): Chromium opens
 it when it is there and hands it compressed packets. It knows

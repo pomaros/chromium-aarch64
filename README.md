@@ -9,6 +9,13 @@ and [aros-web](https://github.com/terminills/aros-web), which bring Chromium,
 V8 and CEF to AROS, and adds what ARM64 needed on top. Many thanks to Terminills
 for this work and for publishing it. Without it there would be nothing here.
 
+Bo Ståle Kopperud wrote [a build of the same port](ports/156/RASPBERRY-PI.md#a-build-from-the-aros-tree)
+for the AROS build tree. The fix for the
+[Clang 20.1.0 defect](ports/156/README.md#the-clang-2010-static-table-defect)
+that gets Blink's static tables wrong and the patches for opaque windows, for
+Mojo arrays of booleans and for H.264 on the Raspberry Pi's video hardware
+come from it. Many thanks to him as well.
+
 ## How far it goes
 
 On a MacBook Air M1 running PomAROS, as of 24 December 2026:
@@ -26,7 +33,7 @@ On a MacBook Air M1 running PomAROS, as of 24 December 2026:
 
 An ARM64 virtual machine in QEMU runs it too, with everything drawn by the CPU.
 Nobody has reported a Raspberry Pi run yet:
-[what to take, what to change, and a lead for its video hardware](ports/156/RASPBERRY-PI.md).
+[what to take, what to change, and two untested patches for its video hardware](ports/156/RASPBERRY-PI.md).
 No binary is published here.
 
 ## What is in it

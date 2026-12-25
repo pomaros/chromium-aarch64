@@ -19,7 +19,9 @@ Chromium 124 queue and do not apply here. For a Raspberry Pi, start with
   a3dc0819f53076302ee35fb9162c6f1cfc46eb90. Keep COMPOSED-BUILD.json
   alongside Developer. CORE names a local checkout containing that revision.
 * The Mac ARM64 host uses GN 2599, Chromium's pinned Clang and Rust tools
-  and the macOS SDK. The AROS compiler is Clang 20.1.0 with libc++.
+  and the macOS SDK. The AROS compiler is Clang 20.1.0 with libc++. That
+  release [gets some static tables wrong](#the-clang-2010-static-table-defect),
+  and `prepare.py` tests the compiler for it.
   Use the Node, TypeScript, Rust source and other DEPS inputs matching this
   Chromium checkout, including its generated LASTCHANGE files.
 
@@ -108,7 +110,9 @@ For the ARM64 browser link, use the [LLVM 20.1.0 libc++ source archive](https://
 The helper verifies its digest and builds the floating-point output routines
 omitted by the AROS libc++ build, using the existing Ryu objects from the
 toolchain. It adds the same seven Rust support units as the V8 test.
-Keep the LLVM license and exceptions with distributed binaries. A second
+Keep the LLVM license and exceptions with distributed binaries:
+`libcxx-20.1.0.src/LICENSE.TXT` in the same archive has the text, and
+[the preview](NATIVE-LINK.md#interactive-preview) takes it from there. A second
 run with `--check` compares the rebuilt archive with the installed one.
 
 The ARM64 CEF browser is a test target because the complete CEF archive
@@ -162,6 +166,7 @@ Most of them adapt Chromium to the SDK's libc++ and to Clang 20.
 | Dawn | Its scripts compare resolved paths, so that a checkout reached through a symlink keeps its dependency checks |
 | FarmHash | Uses Clang's byte-swap builtins, little-endian ARM64 |
 | base | C++20 constexpr iterator form of `iota`, and the real type of `timeval` seconds: `tv_sec` is unsigned here and `time_t` is signed |
+| Mojo | Names the element type when it clones an array. The elements of a libc++ `std::vector<bool>` are proxy objects, and the clone of a proxy does not compile. From Bo Ståle Kopperud's port |
 | Skia | Finds `SkUserConfig.h` from the Chromium include root, for a symlinked checkout. Vector icons pass an explicit `SkPoint`, because libc++ cannot deduce it |
 | Raster decoder, sign-in, autofill, service workers, profile network service | Spell out optional and empty fallback types for libc++ |
 | DevTools | Keeps source paths, so that the bundler finds the generated `locales.js` |
@@ -172,6 +177,7 @@ Most of them adapt Chromium to the SDK's libc++ and to Clang 20.
 | WebID | Reads the nested entity through a pointer instead of cloning the tree |
 | Browser | Reads the thread number through `PlatformThreadId::raw()`, and uses PartitionAlloc's own build flags for V8 heap ownership |
 | Host tools | No precompiled headers: this toolchain takes the C++ header call for a module |
+| Ozone windows | Intuition windows are opaque, so `IsWindowCompositingSupported()` answers no, also when the GPU draws. The question is whether windows can be translucent: after a yes, menus get rounded corners and a shadow margin, which would show as a filled border. From Bo Ståle Kopperud's port |
 
 Ozone and Aura follow Chromium's defaults for each platform, which turns them on
 for AROS and leaves them off in the Mac host tools.
@@ -179,6 +185,84 @@ for AROS and leaves them off in the Mac host tools.
 `prepare.py` generates the Credentials interface from the queue and installs its
 headers in the private SDK. Encrypted storage also needs `credentials.library`
 and a usable keyring on AROS.
+
+## The Clang 20.1.0 static table defect
+
+Clang 20.1.0 compiles a pattern wrongly that Blink uses in many places, and
+gives no warning. In C++23, a static table that takes the address of a
+reference declared `extern const T&` gets the address of the reference
+variable, not of the object it refers to. Blink declares its tag, attribute
+and event names that way and keeps tables of their addresses, and Chromium 156
+is compiled as C++23. Code that reads such a table takes a pointer for a name:
+comparisons never match, and some reads crash. A local reference bound to
+such a name (`const T& local = kName;`), a constant pointer and a local array
+of such addresses go wrong in the same way, and so does a reference that the
+same file initialises when the program runs. Direct uses are correct, and so
+are C and C++20.
+
+[clang-20.1.0-p2280-static-init.diff](clang-20.1.0-p2280-static-init.diff)
+fixes the compiler. It is Bo Ståle Kopperud's work: the two hunks are an
+unchanged copy from [his port](RASPBERRY-PI.md#a-build-from-the-aros-tree),
+which names the defect as P2280 in Clang 20.1.0, LLVM PR 129952. They change
+`clang/lib/AST/ExprConstant.cpp`. Apply the file with `patch -p1` in
+the directory of the LLVM sources that holds `clang`, or with `patch -p2` in
+the separate `clang-20.1.0.src` archive, and rebuild Clang. Then build the
+browser again from the start, in new output directories. The compiler used
+for this repository does not have the fix yet: the browser described here
+comes from the unfixed compiler and the workarounds below.
+
+[probes/clang-p2280.cpp](probes/clang-p2280.cpp), his as well, shows the
+defect in six lines. `prepare.py` compiles it as the browser is compiled:
+
+```sh
+"$LLVM/bin/clang++" --target=aarch64-unknown-aros -std=c++23 -O1 -S -emit-llvm \
+    -o - "$PORT/probes/clang-p2280.cpp"
+```
+
+A compiler with the defect writes the table as a constant, and the output
+contains `ptr @ref }`. `prepare.py` then prints a warning and goes on, with and
+without `--check`. His build stops at this point. The probe covers the static
+table only.
+
+### The workarounds
+
+Seven patches avoid the defect, one place at a time. Keep them until a browser
+from a fixed compiler has passed the
+[customized built-in element test](NATIVE-LINK.md#customized-built-in-element-regression-test).
+
+| Patch | Place | What it does |
+| --- | --- | --- |
+| `blink-tag-factory.patch` | The generated element factories | Enters each tag while the map is built, without the static table |
+| `blink-element-types.patch` | The generated HTML element type map (`kTags`) | The same for the type of each tag |
+| `blink-attribute-triggers.patch` | `AttributeTriggers` in `html_element.cc` | A constructor, so that the table is filled when the program runs |
+| `blink-no-event.patch` | `kNoEvent` in `html_element.cc` | A null atom of its own. Without it, ordinary attributes look like event handlers |
+| `blink-svg-names.patch` | The attribute list in `svg_element.cc` | An entry type with a constructor |
+| `blink-animation-atoms.patch` | Three local references in `animation.cc` | Copies the event name |
+| `blink-canvas-atom.patch` | A local reference in `canvas_font_cache.cc` | Copies the font family name |
+
+### What stays wrong without the fix
+
+Eleven more source files are known to be compiled wrongly, and no patch here
+covers them. They were found in the objects of one build and checked a second
+time, `ax_object_cache.cc` in the source only. The consequences come from
+reading the code, and none was watched in a running browser. Paths are below
+`third_party/blink/renderer`.
+
+| File | Consequence |
+| --- | --- |
+| `core/sanitizer/builtins_default.cc` and `builtins_baseline.cc`, both generated by `builtins_generate_config.py` | `element.setHTML()` and `Document.parseHTML()` with the default configuration match no element and no attribute. The baseline list of script-capable elements and event handler attributes that the safe methods always remove does not match either |
+| `platform/loader/fetch/fetch_utils.cc` | `fetch()`, `Request` and `XMLHttpRequest.open()` do not put `get`, `post`, `put`, `delete`, `head` and `options` in upper case: a page that writes `method: 'post'` sends it in lower case |
+| `core/css/ua_counter_style_map.cc` | The `disc`, `circle` and `square` list bullets are not recognised as predefined symbol markers and take the path of text markers |
+| `core/svg/svg_animate_element.cc` | SMIL animation of CSS presentation attributes such as `fill`, `opacity`, `stroke-width`, `visibility` and `font-size` does not find the type of the property |
+| `core/trustedtypes/trusted_type_policy_factory.cc` | Under `require-trusted-types-for`, `setAttribute` is not recognised for `embed src`, `iframe srcdoc`, `object codebase`, `object data`, `script src` and the SVG `script href`, and `trustedTypes.getAttributeType()` returns null for them |
+| `platform/network/http_parsers.cc` | `Response.formData()` and `Request.formData()` lose the `Content-Disposition` and `Content-Type` of each part of a multipart body. A crash is possible |
+| `core/editing/commands/delete_selection_command.cc` | In editable text, deleting a selection inside `b`, `strong`, `i`, `em`, `u`, `s`, `strike`, `sub` or `sup` does not keep that style for the text typed next |
+| `core/accessibility/ax_utilities_generated_attributes.cc`, generated from the template of the same name | ARIA attributes are classified wrongly when the accessibility tree is built |
+| `core/accessibility/ax_object_cache.cc` | `AXObjectCache::IsInsideFocusableElementOrARIAWidget` ignores its nine ARIA attributes |
+| `core/dom/events/event_target.cc` | Fifteen use counters are never recorded. Nothing visible |
+
+A search by the names of Blink's references cannot find every case, so the
+list may be incomplete. Only the fixed compiler covers them all.
 
 ## Files a sparse checkout needs
 
