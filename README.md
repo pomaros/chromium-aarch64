@@ -18,9 +18,9 @@ On a MacBook Air M1 running PomAROS, as of 24 December 2026:
 | Browsing | Works. Chromium 156.0.8078.96, native, with a profile kept on disk |
 | Page drawing and WebGL | Work on the GPU, through ANGLE and Vulkan |
 | JavaScript and WebAssembly | Compiled to machine code where the kernel offers executable pages, interpreted elsewhere (then without WebAssembly) |
-| Video and sound | Work: VP8, VP9, H.264 and AAC, YouTube included (H.264 and AAC need the [media build](ports/156/README.md#optional-avc-and-aac-build)). VP9 and H.264 are decoded by the video hardware where there is a [`videodecoder.library`](ports/156/HARDWARE-VIDEO.md), everything else by the CPU |
+| Video and sound | Work: VP8, VP9, H.264 and AAC, YouTube included (H.264 and AAC need the [media build](ports/156/README.md#optional-avc-and-aac-build)). VP9, H.264 and HEVC are decoded by the video hardware where there is a [`videodecoder.library`](ports/156/HARDWARE-VIDEO.md), everything else by the CPU |
 | Protected video | Works with Google's Widevine module. Disney+ plays a film. The module decodes on the CPU too |
-| Hardware video decoding | VP9 and H.264 on the M1, up to 4K at 60 frames per second |
+| Hardware video decoding | VP9, H.264 and HEVC on the M1, 8 and 10 bits (H.264 8 bits only), up to 4K at 60 frames per second |
 | AV1, HEVC | Not available |
 | Safety | One process and no sandbox: a test build, not a browser for daily use |
 

@@ -1,12 +1,12 @@
 # Video hardware
 
-Chromium decodes VP9 and H.264 on the machine's own video hardware through
-`videodecoder.library`. The library belongs to the system, not to Chromium: each
+Chromium decodes VP9, H.264 and HEVC on the machine's own video hardware through
+`videodecoder.library`, VP9 and HEVC with 10 bits as well. The library belongs to the system, not to Chromium: each
 machine brings its own, and any program can use it. This repository has the
 interface and Chromium's side of it, not a library for a particular machine.
 
 - [videodecoder.h](videodecoder/videodecoder.h) and
-  [videodecoder.conf](videodecoder/videodecoder.conf): the interface, five calls.
+  [videodecoder.conf](videodecoder/videodecoder.conf): the interface, six calls.
 - `hardware-video.patch`: `ArosVideoDecoder` in Chromium's `media/filters`.
 
 ## What Chromium does with it
@@ -19,6 +19,10 @@ decoder, without a message to the user, when
 - the video is lower than 360 lines, where Chromium prefers software;
 - the first picture fails.
 
+HEVC has no software decoder in Chromium. A page is told that the browser plays
+HEVC only when the library opens a decoder for it, so sites choose another format
+on a machine without one.
+
 `--disable-accelerated-video-decode` turns the hardware off.
 
 The decoder has a thread of its own, because the library wants every call from
@@ -27,14 +31,17 @@ is copied once into a Chromium frame.
 
 ## Write a library for another machine
 
-A library may support one codec only: `OpenVideoDecoder` declines the other.
+A library may support one codec only: `OpenVideoDecoder` declines the others.
+Chromium wants version 2 of the interface. H.264 and HEVC need the
+[media build](README.md#optional-avc-and-aac-build).
 
 `DecodeVideoPacket` gets one packet as the container has it. For VP9 that can be
-a superframe with hidden pictures. For H.264 it is one access unit with start
+a superframe with hidden pictures. For H.264 and HEVC it is one access unit with start
 codes (Annex B), and the parameter sets come with the key frames. Call `show` for
-each picture to display, before returning, with a linear NV12 image.
+each picture to display, before returning, with a linear image: NV12 for 8 bits,
+P010 for 10 bits. `vp_Format` says which.
 
-Show pictures in display order. H.264 pictures often leave with a later packet,
+Show pictures in display order. H.264 and HEVC pictures often leave with a later packet,
 so give each one the tag of its own packet. A call without a packet marks the end
 of the stream: show what is still held. Return a result and never wait
 without a limit: Chromium waits with you.
@@ -72,3 +79,7 @@ frames per second, take 42 % of one core. The library gives the same pictures as
 bit, on the three VP9 files and on 30 of libvpx's test vectors. For H.264 it gives
 the same pictures as ffmpeg on 99 of the 195 ITU streams. It declines the other
 96: interlaced, more than 8 bits, other chroma formats, slice groups, SP slices.
+
+HEVC and 10-bit VP9 play from the same library. In an HEVC Main 10 video and a
+10-bit VP9 video the browser dropped 5 of 1204 and 2 of 724 pictures, and the
+colours read back from the page are those of the source.

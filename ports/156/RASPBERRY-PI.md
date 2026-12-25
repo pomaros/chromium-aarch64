@@ -128,7 +128,8 @@ late, and it has a limited number of buffers. Nobody has tried this.
 
 The other way in is [`videodecoder.library`](HARDWARE-VIDEO.md): Chromium opens
 it when it is there and hands it compressed packets. It knows
-VP9 and H.264. A library for a Pi 4 can offer H.264 alone.
+VP9, H.264 and HEVC. A library for a Pi 4 can offer H.264 alone, one for a Pi 5
+HEVC alone.
 
 The Pi 5 has no H.264 decoder, only HEVC, which few sites send to a browser.
 VP9 and AV1 stay on the CPU on every Pi. YouTube sends H.264 up to 1080p when

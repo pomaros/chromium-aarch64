@@ -1,3 +1,68 @@
+diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
+index 5ba08ce..02a6a17 100644
+--- a/media/base/supported_types.cc
++++ b/media/base/supported_types.cc
+@@ -37,10 +37,33 @@
+ #include "base/win/windows_version.h"
+ #endif
+ 
++#if BUILDFLAG(IS_AROS)
++#include <proto/exec.h>
++#include <clib/videodecoder_protos.h>
++#include <defines/videodecoder.h>
++#include <libraries/videodecoder.h>
++#endif
++
+ namespace media {
+ 
+ namespace {
+ 
++#if BUILDFLAG(IS_AROS)
++// Asks the machine's videodecoder.library once. A decoder that serves another
++// program at the moment counts: it is there.
++bool ArosHardwareDecodes(ULONG codec) {
++  Library* library = OpenLibrary(VIDEODECODERNAME, 2);
++  if (!library)
++    return false;
++  LONG result = VDERR_UNSUPPORTED;
++  APTR decoder = __OpenVideoDecoder_WB(library, codec, &result);
++  if (decoder)
++    __CloseVideoDecoder_WB(library, decoder);
++  CloseLibrary(library);
++  return decoder || result == VDERR_BUSY;
++}
++#endif
++
+ template <typename T>
+ class SupplementalProfileCache {
+  public:
+@@ -234,7 +257,11 @@ bool IsDecoderHevcProfileSupported(const VideoType& type) {
+   }
+ 
+ #if BUILDFLAG(ENABLE_PLATFORM_HEVC)
+-#if BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
++#if BUILDFLAG(IS_AROS)
++  static const bool decodes = ArosHardwareDecodes(VDCODEC_HEVC);
++  return decodes && (type.profile == HEVCPROFILE_MAIN ||
++                     type.profile == HEVCPROFILE_MAIN10);
++#elif BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
+ #if BUILDFLAG(IS_CHROMEOS)
+   if (!base::FeatureList::IsEnabled(kPlatformHEVCDecoderSupport)) {
+     return false;
+@@ -270,6 +297,13 @@ bool IsDecoderVp9ProfileSupported(const VideoType& type) {
+     case VP9PROFILE_PROFILE1:
+       return true;
+     case VP9PROFILE_PROFILE2:
++#if BUILDFLAG(IS_AROS)
++      if (static const bool decodes = ArosHardwareDecodes(VDCODEC_VP9);
++          decodes) {
++        return true;
++      }
++      return vpx_supports_hbd;
++#endif
+     case VP9PROFILE_PROFILE3:
+       return vpx_supports_hbd;
+     default:
 diff --git a/media/filters/BUILD.gn b/media/filters/BUILD.gn
 index f97b5a3..9c9bd33 100644
 --- a/media/filters/BUILD.gn
@@ -18,10 +83,10 @@ index f97b5a3..9c9bd33 100644
        "vpx_video_decoder.cc",
 diff --git a/media/filters/aros_video_decoder.cc b/media/filters/aros_video_decoder.cc
 new file mode 100644
-index 0000000..d86a1bb
+index 0000000..6ffdff8
 --- /dev/null
 +++ b/media/filters/aros_video_decoder.cc
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,316 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 John Knipper
 +
@@ -50,7 +115,7 @@ index 0000000..d86a1bb
 +namespace media {
 +namespace {
 +
-+constexpr int kVersion = 1;
++constexpr int kVersion = 2;
 +
 +DecoderStatus::Codes StatusOf(LONG result) {
 +  switch (result) {
@@ -70,18 +135,28 @@ index 0000000..d86a1bb
 +}
 +
 +ULONG CodecOf(const VideoDecoderConfig& config) {
-+  return config.codec() == VideoCodec::kH264 ? VDCODEC_H264
-+                                             : VDCODEC_VP9_PROFILE0;
++  switch (config.codec()) {
++    case VideoCodec::kH264:
++      return VDCODEC_H264;
++    case VideoCodec::kHEVC:
++      return VDCODEC_HEVC;
++    default:
++      return VDCODEC_VP9;
++  }
 +}
 +
 +bool IsSupportedProfile(const VideoDecoderConfig& config) {
 +  switch (config.codec()) {
 +    case VideoCodec::kVP9:
-+      return config.profile() == VP9PROFILE_PROFILE0;
++      return config.profile() == VP9PROFILE_PROFILE0 ||
++             config.profile() == VP9PROFILE_PROFILE2;
 +    case VideoCodec::kH264:
 +      return config.profile() == H264PROFILE_BASELINE ||
 +             config.profile() == H264PROFILE_MAIN ||
 +             config.profile() == H264PROFILE_HIGH;
++    case VideoCodec::kHEVC:
++      return config.profile() == HEVCPROFILE_MAIN ||
++             config.profile() == HEVCPROFILE_MAIN10;
 +    default:
 +      return false;
 +  }
@@ -93,7 +168,8 @@ index 0000000..d86a1bb
 +  if (config.is_encrypted())
 +    return DecoderStatus::Codes::kUnsupportedEncryptionMode;
 +  if (config.codec() != VideoCodec::kVP9 &&
-+      config.codec() != VideoCodec::kH264) {
++      config.codec() != VideoCodec::kH264 &&
++      config.codec() != VideoCodec::kHEVC) {
 +    return DecoderStatus::Codes::kUnsupportedCodec;
 +  }
 +  if (!IsSupportedProfile(config))
@@ -110,21 +186,22 @@ index 0000000..d86a1bb
 +  auto color_space = config.color_space_info().ToGfxColorSpace();
 +  if (color_space.IsValid())
 +    return color_space;
-+  // Primaries and transfer that go with the matrix.
-+  int primaries = 2, transfer = 2;
++  // What the stream does not say goes with the matrix. 2 is "not told".
++  int primaries = picture.vp_Primaries, transfer = picture.vp_Transfer;
 +  switch (picture.vp_Matrix) {
 +    case 1:
-+      primaries = transfer = 1;
-+      break;
 +    case 6:
-+      primaries = transfer = 6;
-+      break;
 +    case 7:
-+      primaries = transfer = 7;
++      if (primaries == 2)
++        primaries = picture.vp_Matrix;
++      if (transfer == 2)
++        transfer = picture.vp_Matrix;
 +      break;
 +    case 9:
-+      primaries = 9;
-+      transfer = 1;
++      if (primaries == 2)
++        primaries = 9;
++      if (transfer == 2)
++        transfer = 1;
 +      break;
 +  }
 +  return VideoColorSpace(primaries, transfer, picture.vp_Matrix,
@@ -222,17 +299,23 @@ index 0000000..d86a1bb
 +    // Pictures come in display order, so not always with their own packet.
 +    const auto timestamp =
 +        base::Microseconds(static_cast<int64_t>(picture.vp_Tag));
-+    auto frame = pool_.CreateFrame(PIXEL_FORMAT_NV12, coded, visible,
++    // Pitches are in bytes, and a P010 sample has two.
++    const bool deep = picture.vp_Format == VDFORMAT_P010;
++    auto frame = pool_.CreateFrame(deep ? PIXEL_FORMAT_P010LE
++                                        : PIXEL_FORMAT_NV12,
++                                   coded, visible,
 +                               config_.aspect_ratio().GetNaturalSize(visible),
 +                               timestamp);
 +    if (!frame)
 +      return false;
 +    libyuv::CopyPlane(picture.vp_Luma, picture.vp_Pitch,
 +                      frame->GetWritableVisibleData(VideoFrame::Plane::kY),
-+                      frame->stride(VideoFrame::Plane::kY), width, height);
++                      frame->stride(VideoFrame::Plane::kY),
++                      deep ? width * 2 : width, height);
 +    libyuv::CopyPlane(picture.vp_Chroma, picture.vp_Pitch,
 +                      frame->GetWritableVisibleData(VideoFrame::Plane::kUV),
-+                      frame->stride(VideoFrame::Plane::kUV), coded.width(),
++                      frame->stride(VideoFrame::Plane::kUV),
++                      deep ? coded.width() * 2 : coded.width(),
 +                      coded.height() / 2);
 +    frame->set_color_space(ColorSpaceOf(config_, picture));
 +    frame->metadata().power_efficient = true;
@@ -376,6 +459,20 @@ index 0000000..a4cfe61
 +}  // namespace media
 +
 +#endif  // MEDIA_FILTERS_AROS_VIDEO_DECODER_H_
+diff --git a/media/media_options.gni b/media/media_options.gni
+index b5cec2f..e328d0d 100644
+--- a/media/media_options.gni
++++ b/media/media_options.gni
+@@ -126,7 +126,8 @@ declare_args() {
+   # Windows, Mac, and Android.
+   enable_hevc_parser_and_hw_decoder =
+       proprietary_codecs &&
+-      (use_fuzzing_engine || is_win || is_apple || is_android || is_linux)
++      (use_fuzzing_engine || is_win || is_apple || is_android || is_linux ||
++       is_aros)
+ 
+   # Determines if a GpuChannel is needed between media capture utility process
+   # and gpu process for a given platform.
 diff --git a/media/renderers/default_decoder_factory.cc b/media/renderers/default_decoder_factory.cc
 index d3b2fa7..289e38b 100644
 --- a/media/renderers/default_decoder_factory.cc
