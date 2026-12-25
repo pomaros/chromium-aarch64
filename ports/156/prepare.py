@@ -216,13 +216,14 @@ def main():
         [go, "version"], text=True).split(), "Provision Dawn's mac-arm64 Go 1.26.6")
     for patch in ("chromium.patch", "v8-consumer.patch", "v8-preserve-most.patch",
                   "base-libcxx.patch", "mojo-clone-vector-bool.patch",
+                  "fontconfig-fonts.patch",
                   "skia-user-config.patch", "skia-optional-point.patch",
                   "aros-bindgen.patch", "farmhash-arm64.patch", "origin-comparison.patch",
                   "optional-fallbacks.patch", "xr-transform.patch",
                   "browser-libcxx.patch", "chrome-app-api.patch", "browser-link.patch",
                   "widevine-arm64.patch", "cdm-in-process.patch", "cdm-vp9-profile0.patch", "standalone-profiler.patch",
                   "ozone-shortcuts.patch", "ozone-keymap.patch", "ozone-opaque-windows.patch",
-                  "pa-window.patch", "message-pump-wakeup.patch", "angle-passthrough.patch",
+                  "pa-window.patch", "pa-high-ram.patch", "message-pump-wakeup.patch", "angle-passthrough.patch",
                   "blink-tag-factory.patch", "blink-element-types.patch",
                   "blink-attribute-triggers.patch",
                   "blink-no-event.patch", "blink-canvas-atom.patch",
@@ -231,7 +232,7 @@ def main():
                   "video-plane.patch", "window-changes.patch", "user-drawers.patch"):
         overlay(src, patch, a.check)
     overlay(src / "third_party/ffmpeg", "ffmpeg-arm64-tables.patch", a.check)
-    overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)
+    overlay(src / "third_party/skia", "skia-fontconfig.patch", a.check)
     overlay(src / "v8", "v8-linux-sanitizer-headers.patch", a.check)
     overlay(src / "v8", "v8-trap-constinit.patch", a.check)
     overlay(src / "v8", "v8-aros-jit.patch", a.check)

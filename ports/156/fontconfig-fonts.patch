@@ -1,0 +1,266 @@
+diff --git a/content/common/BUILD.gn b/content/common/BUILD.gn
+index 4343d3b..986ccc4 100644
+--- a/content/common/BUILD.gn
++++ b/content/common/BUILD.gn
+@@ -402,11 +402,6 @@ source_set("common") {
+     sources -= [ "font_list_fontconfig.cc" ]
+   }
+ 
+-  if (is_aros) {
+-    sources -= [ "font_list_fontconfig.cc" ]
+-    sources += [ "font_list_aros.cc" ]
+-  }
+-
+   if (is_mac) {
+     deps += [ "//media/gpu" ]
+   }
+diff --git a/content/common/font_list_aros.cc b/content/common/font_list_aros.cc
+deleted file mode 100644
+index 0f12a43..0000000
+--- a/content/common/font_list_aros.cc
++++ /dev/null
+@@ -1,15 +0,0 @@
+-// Copyright 2026 The Chromium Authors
+-// Use of this source code is governed by a BSD-style license that can be
+-// found in the LICENSE file.
+-
+-#include "content/common/font_list.h"
+-
+-namespace content {
+-
+-base::ListValue GetFontList_SlowBlocking() {
+-  // AROS exposes fonts through diskfont.library rather than Fontconfig. Until
+-  // that API has a task-safe Chromium bridge, report no enumerated families.
+-  return base::ListValue();
+-}
+-
+-}  // namespace content
+diff --git a/skia/BUILD.gn b/skia/BUILD.gn
+index 4492d2c..37831aa 100644
+--- a/skia/BUILD.gn
++++ b/skia/BUILD.gn
+@@ -432,8 +432,8 @@ component("skia") {
+     # See SK_TYPEFACE_FACTORY_FREETYPE and SK_TYPEFACE_FACTORY_FONTATIONS
+     if (enable_freetype) {
+       if (is_aros) {
+-        sources +=
+-            [ "//third_party/skia/src/ports/SkFontMgr_custom_directory.cpp" ]
++        # The AROS SDK's fontconfig, linked into cef-blink.library.
++        sources += skia_ports_fontmgr_fontconfig_sources
+       }
+       sources += skia_ports_freetype_sources
+       sources += skia_ports_fontmgr_custom_sources
+diff --git a/skia/ext/font_utils.cc b/skia/ext/font_utils.cc
+index e39ef7b..a453b4c 100644
+--- a/skia/ext/font_utils.cc
++++ b/skia/ext/font_utils.cc
+@@ -18,9 +18,15 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_AROS)
+-#include <aros/debug.h>
++#include "third_party/skia/include/ports/SkFontMgr_fontconfig.h"
++#include "third_party/skia/include/ports/SkFontScanner_Fontations.h"
+ 
+-#include "third_party/skia/include/ports/SkFontMgr_directory.h"
++#include <string>
++
++// Last: their macros, allocate() for one, break Skia's headers.
++#include <aros/debug.h>
++#include <dos/dosextens.h>
++#include <proto/dos.h>
+ #endif
+ 
+ #if BUILDFLAG(IS_ANDROID)
+@@ -78,30 +84,85 @@ BASE_FEATURE(kUseAndroidNDKFontAPI, base::FEATURE_DISABLED_BY_DEFAULT);
+ namespace skia {
+ 
+ #if BUILDFLAG(IS_AROS)
+-// Skia's directory loader never reports an empty result: when a directory
+-// yields no fonts it inserts one nameless family holding a single
+-// SkTypeface_Empty (SkFontMgr_custom_directory.cpp). countFamilies() is
+-// therefore 1 even when nothing was found, and the browser happily draws its
+-// whole UI with a typeface that has no glyphs - menus, omnibox and tab titles
+-// come out blank while pages that fetch their own webfonts look perfect.
+-// So ask whether any real glyphs exist, not how many families there are.
+-static bool FontMgrHasGlyphs(const sk_sp<SkFontMgr>& mgr) {
+-  if (!mgr) {
++// Skia ignores weak fontconfig matches, and AROS ships none of the metric
++// equivalents. Placed after them, so an installed Liberation font still wins.
++constexpr char kArosFontAliases[] = R"(<?xml version="1.0"?>
++<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
++<fontconfig>
++<alias binding="same"><family>Liberation Sans</family>
++<accept><family>Open Sans</family></accept></alias>
++<alias binding="same"><family>sans-serif</family>
++<accept><family>Open Sans</family></accept></alias>
++<alias binding="same"><family>Liberation Serif</family>
++<accept><family>Bitstream Vera Serif</family></accept></alias>
++<alias binding="same"><family>serif</family>
++<accept><family>Bitstream Vera Serif</family></accept></alias>
++<alias binding="same"><family>Liberation Mono</family>
++<accept><family>DejaVu Sans Mono</family></accept></alias>
++<alias binding="same"><family>monospace</family>
++<accept><family>DejaVu Sans Mono</family></accept></alias>
++</fontconfig>)";
++
++// What fontconfig's own conf.d says about the names web pages use most, for a
++// system without Fonts:fontconfig.
++constexpr char kArosFontDefaults[] = R"(<?xml version="1.0"?>
++<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
++<fontconfig>
++<dir>Fonts:TrueType</dir>
++<alias binding="same"><family>Arial</family>
++<accept><family>Liberation Sans</family></accept></alias>
++<alias binding="same"><family>Helvetica</family>
++<accept><family>Liberation Sans</family></accept></alias>
++<alias binding="same"><family>Times New Roman</family>
++<accept><family>Liberation Serif</family></accept></alias>
++<alias binding="same"><family>Times</family>
++<accept><family>Liberation Serif</family></accept></alias>
++<alias binding="same"><family>Courier New</family>
++<accept><family>Liberation Mono</family></accept></alias>
++<alias binding="same"><family>Courier</family>
++<accept><family>Liberation Mono</family></accept></alias>
++<alias binding="same"><family>emoji</family>
++<prefer><family>Noto Color Emoji</family><family>Noto Emoji</family></prefer>
++</alias>
++</fontconfig>)";
++
++// Looking for a name that is not assigned opens a system requester, so ask the
++// list of DOS names first.
++static bool HasAssign(const char* name) {
++  constexpr ULONG flags = LDF_READ | LDF_ASSIGNS | LDF_VOLUMES | LDF_DEVICES;
++  struct DosList* list = LockDosList(flags);
++  const bool found = list && FindDosEntry(list, name, flags);
++  UnLockDosList(flags);
++  return found;
++}
++
++static bool FileExists(const char* name) {
++  BPTR lock = Lock(name, SHARED_LOCK);
++  if (!lock) {
+     return false;
+   }
+-  for (int i = 0; i < mgr->countFamilies(); ++i) {
+-    sk_sp<SkFontStyleSet> set(mgr->createStyleSet(i));
+-    if (!set) {
+-      continue;
+-    }
+-    for (int j = 0; j < set->count(); ++j) {
+-      sk_sp<SkTypeface> typeface(set->createTypeface(j));
+-      if (typeface && typeface->countGlyphs() > 0) {
+-        return true;
+-      }
+-    }
++  UnLock(lock);
++  return true;
++}
++
++static FcConfig* LoadFontConfig() {
++  if (FileExists("Fonts:fontconfig/fonts.conf")) {
++    return FcInitLoadConfigAndFonts();
++  }
++  FcConfig* config = FcConfigCreate();
++  if (!config) {
++    return nullptr;
+   }
+-  return false;
++  FcConfigParseAndLoadFromMemory(
++      config, reinterpret_cast<const FcChar8*>(kArosFontDefaults), FcTrue);
++  const std::string cache =
++      std::string("<fontconfig><cachedir>") +
++      (HasAssign("HOME") ? "HOME:.cache/fontconfig" : "RAM:fontconfig") +
++      "</cachedir></fontconfig>";
++  FcConfigParseAndLoadFromMemory(
++      config, reinterpret_cast<const FcChar8*>(cache.c_str()), FcTrue);
++  FcConfigBuildFonts(config);
++  return config;
+ }
+ #endif  // BUILDFLAG(IS_AROS)
+ 
+@@ -111,33 +172,24 @@ static sk_sp<SkFontMgr> fontmgr_factory() {
+   }
+ 
+ #if BUILDFLAG(IS_AROS)
+-  // FONTS: is the right place to look first - it is what a user re-points to
+-  // add their own fonts - but it cannot be relied on. Booting from read-only
+-  // media turns it into a multi-assign (RAM:Fonts, then SYS:Fonts added), and
+-  // a multi-assign is searched for files: a path that descends into a
+-  // SUBDIRECTORY only looks in the first entry. RAM:Fonts holds the handful of
+-  // bitmap families the startup sequence copies, so "FONTS:TrueType" simply
+-  // does not resolve on a Live CD and every family disappears - the browser UI
+-  // draws no text at all, while pages that fetch their own webfonts look fine.
+-  //
+-  // SYS:Fonts always exists, on both media: the CD is SYS: when it boots.
+-  constexpr char kSystemFontDirectory[] = "FONTS:TrueType";
+-  constexpr char kBootFontDirectory[] = "SYS:Fonts/TrueType";
+-  sk_sp<SkFontMgr> manager =
+-      SkFontMgr_New_Custom_Directory(kSystemFontDirectory);
+-  if (!FontMgrHasGlyphs(manager)) {
+-    sk_sp<SkFontMgr> boot =
+-        SkFontMgr_New_Custom_Directory(kBootFontDirectory);
+-    bug("[AROS:SkiaFont] %s had no usable fonts, using %s (families=%d)\n",
+-        kSystemFontDirectory, kBootFontDirectory,
+-        boot ? boot->countFamilies() : 0);
+-    if (FontMgrHasGlyphs(boot)) {
+-      manager = std::move(boot);
+-    }
+-  } else {
+-    bug("[AROS:SkiaFont] directory=%s families=%d\n", kSystemFontDirectory,
+-        manager->countFamilies());
++  FcConfig* config = LoadFontConfig();
++  if (!config) {
++    return SkFontMgr::RefEmpty();
+   }
++  FcConfigParseAndLoadFromMemory(
++      config, reinterpret_cast<const FcChar8*>(kArosFontAliases), FcTrue);
++  // On read-only media FONTS: is a multi-assign, and "FONTS:TrueType" only
++  // looks in its first entry (RAM:Fonts).
++  FcFontSet* fonts = FcConfigGetFonts(config, FcSetSystem);
++  if (!fonts || fonts->nfont == 0) {
++    FcConfigAppFontAddDir(
++        config, reinterpret_cast<const FcChar8*>("SYS:Fonts/TrueType"));
++  }
++  // Shared with content::GetFontList_SlowBlocking().
++  FcConfigSetCurrent(config);
++  sk_sp<SkFontMgr> manager =
++      SkFontMgr_New_FontConfig(config, SkFontScanner_Make_Fontations());
++  bug("[AROS:SkiaFont] fontconfig families=%d\n", manager->countFamilies());
+   return manager;
+ #elif BUILDFLAG(IS_ANDROID)
+   if (base::FeatureList::IsEnabled(kUseAndroidNDKFontAPI) &&
+diff --git a/third_party/blink/renderer/platform/fonts/aros/font_cache_aros.cc b/third_party/blink/renderer/platform/fonts/aros/font_cache_aros.cc
+index 4fbc78b..81c1998 100644
+--- a/third_party/blink/renderer/platform/fonts/aros/font_cache_aros.cc
++++ b/third_party/blink/renderer/platform/fonts/aros/font_cache_aros.cc
+@@ -37,7 +37,11 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
+     const SimpleFontData* font_data_to_substitute,
+     FontFallbackPriority fallback_priority) {
+   sk_sp<SkFontMgr> font_mgr(skia::DefaultFontMgr());
+-  std::string family_name = font_description.Family().FamilyName().Utf8();
++  // fontconfig's "emoji" alias prefers colour fonts.
++  std::string family_name =
++      IsEmojiPresentationEmoji(fallback_priority)
++          ? "emoji"
++          : font_description.Family().FamilyName().Utf8();
+   Bcp47Vector locales =
+       GetBcp47LocaleForRequest(font_description, fallback_priority);
+   sk_sp<SkTypeface> typeface(font_mgr->matchFamilyStyleCharacter(
+diff --git a/third_party/freetype/include/freetype-custom/freetype/config/ftoption.h b/third_party/freetype/include/freetype-custom/freetype/config/ftoption.h
+index a05978d..6bde71a 100644
+--- a/third_party/freetype/include/freetype-custom/freetype/config/ftoption.h
++++ b/third_party/freetype/include/freetype-custom/freetype/config/ftoption.h
+@@ -615,7 +615,12 @@ FT_BEGIN_HEADER
+    * embedded bitmaps in all formats using the 'sfnt' module (namely
+    * TrueType~& OpenType).
+    */
++#ifdef __AROS__
++/* Without this fontconfig rejects colour emoji fonts. */
++#define TT_CONFIG_OPTION_EMBEDDED_BITMAPS
++#else
+ #undef TT_CONFIG_OPTION_EMBEDDED_BITMAPS
++#endif
+ 
+ 
+   /**************************************************************************

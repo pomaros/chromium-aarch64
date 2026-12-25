@@ -1,0 +1,16 @@
+diff --git a/src/ports/SkFontMgr_fontconfig.cpp b/src/ports/SkFontMgr_fontconfig.cpp
+index 254e134..cd57e0d 100644
+--- a/src/ports/SkFontMgr_fontconfig.cpp
++++ b/src/ports/SkFontMgr_fontconfig.cpp
+@@ -700,6 +700,11 @@ protected:
+             return false;
+         }
+ 
++#if defined(__AROS__)
++        // No mmap: scanning would read the whole file on every match.
++        return sk_exists(filename, kRead_SkFILE_Flag);
++#endif
++
+         // When sysroot was implemented in e96d7760886a3781a46b3271c76af99e15cb0146 (before 2.11.0)
+         // it was broken;  mostly fixed in d17f556153fbaf8fe57fdb4fc1f0efa4313f0ecf (after 2.11.1).
+         // This leaves Debian 8 and 9 with broken support for this feature.

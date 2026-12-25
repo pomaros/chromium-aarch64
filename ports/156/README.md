@@ -72,12 +72,19 @@ If you work with a sparse Chromium checkout, read
 ```sh
 python3 "$PORT/prepare.py" --work "$PWD" --local "$L" --llvm "$LLVM" \
     --sdk "$SDK" --tools "$TOOLS"
+python3 "$PORT/build-fontconfig.py" "$L/fontconfig-2.16.0.tar.xz"
 python3 src/cef/tools/translator.py --root-dir "$PWD/src/cef"
 python3 src/cef/tools/version_manager.py --update
 python3 src/cef/tools/version_manager.py --check
 "$PORT/build-probes" --rust
 "$PORT/check-resident"
 ```
+
+`build-fontconfig.py` puts `libfontconfig.a` and its headers in the private SDK.
+The archive comes from
+<https://www.freedesktop.org/software/fontconfig/release/>, and
+`fontconfig-2.16.0-aros.diff` is the patch of the AROS contrib tree. An SDK
+with its own fontconfig does not need this step.
 
 The native Chromium and V8 task adapters use the SDK's
 `aros/crt_thread_context.h` to admit workers before they run user code.
@@ -177,6 +184,7 @@ Most of them adapt Chromium to the SDK's libc++ and to Clang 20.
 | WebID | Reads the nested entity through a pointer instead of cloning the tree |
 | Browser | Reads the thread number through `PlatformThreadId::raw()`, and uses PartitionAlloc's own build flags for V8 heap ownership |
 | Host tools | No precompiled headers: this toolchain takes the C++ header call for a module |
+| Fonts | Page fonts, fallbacks and the list of installed fonts come from fontconfig. Skia's directory loader offers no font for a character that the page's own font lacks: Greek, Cyrillic, Chinese, Japanese, Korean, Arabic, Hebrew and emoji showed as boxes, and `monospace` was proportional. The fonts are those of `Fonts:TrueType`; the configuration is `Fonts:fontconfig/fonts.conf` where a system has one, otherwise a built-in one with its cache in `HOME:.cache/fontconfig`. From Bo Ståle Kopperud's port |
 | Ozone windows | Intuition windows are opaque, so `IsWindowCompositingSupported()` answers no, also when the GPU draws. The question is whether windows can be translucent: after a yes, menus get rounded corners and a shadow margin, which would show as a filled border. From Bo Ståle Kopperud's port |
 
 Ozone and Aura follow Chromium's defaults for each platform, which turns them on

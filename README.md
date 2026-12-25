@@ -12,8 +12,8 @@ for this work and for publishing it. Without it there would be nothing here.
 Bo Ståle Kopperud wrote [a build of the same port](ports/156/RASPBERRY-PI.md#a-build-from-the-aros-tree)
 for the AROS build tree. The fix for the
 [Clang 20.1.0 defect](ports/156/README.md#the-clang-2010-static-table-defect)
-that gets Blink's static tables wrong and the patches for opaque windows, for
-Mojo arrays of booleans and for H.264 on the Raspberry Pi's video hardware
+that gets Blink's static tables wrong and the patches for fonts, for opaque
+windows, for Mojo arrays of booleans and for H.264 on the Raspberry Pi's video hardware
 come from it. Many thanks to him as well.
 
 ## How far it goes

@@ -95,7 +95,7 @@ def module(name, build):
         out = OUT
         archive = "obj/cef/libcef.a"
         objects = [compile_c(source / "cef_blink_engine_bridge.c")]
-        libs = ["-lv8", "-lvulkan", "-lEGL", "-lGL", "-llinuxso"]
+        libs = ["-lv8", "-lvulkan", "-lEGL", "-lGL", "-lfontconfig", "-llinuxso"]
         run(
             [
                 CC,
