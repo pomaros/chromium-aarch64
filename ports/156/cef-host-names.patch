@@ -1,0 +1,15 @@
+diff --git a/tools/CEFHost/CEFHost.c b/tools/CEFHost/CEFHost.c
+index 55968d6..5ecff5d 100644
+--- a/tools/CEFHost/CEFHost.c
++++ b/tools/CEFHost/CEFHost.c
+@@ -246,6 +246,10 @@ int main(int argc, char **argv)
+     const char *profile_root = "ENVARC:CEF/Profiles";
+     const char *resource_root = "Developer:CEF";
+     int resource_supplied = 0;
++#ifdef __POSIXC_NAMES_UTF8
++    /* Chromium's file names are UTF-8; DOS has them in ISO-8859-1. */
++    __posixc_names_utf8();
++#endif
+     for (int i = 1; i < argc; ++i) {
+         if (!strcmp(argv[i], "--native-children")) native_children = 1;
+         else if (!strcmp(argv[i], "--debug-native")) debug_native = 1;

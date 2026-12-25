@@ -1,0 +1,1274 @@
+diff --git a/components/viz/service/BUILD.gn b/components/viz/service/BUILD.gn
+index c41528b..05a03b9 100644
+--- a/components/viz/service/BUILD.gn
++++ b/components/viz/service/BUILD.gn
+@@ -468,6 +468,14 @@ viz_component("service") {
+     ]
+   }
+ 
++  if (is_aros) {
++    sources += [
++      "display/overlay_processor_aros.cc",
++      "display/overlay_processor_aros.h",
++    ]
++    deps += [ "//ui/ozone/platform/aros" ]
++  }
++
+   if (use_ozone) {
+     sources += [
+       "display/overlay_processor_delegated_support.cc",
+diff --git a/components/viz/service/display/direct_renderer.cc b/components/viz/service/display/direct_renderer.cc
+index a663cf7..e942f56 100644
+--- a/components/viz/service/display/direct_renderer.cc
++++ b/components/viz/service/display/direct_renderer.cc
+@@ -53,6 +53,10 @@
+ #include "ui/gfx/geometry/transform.h"
+ #include "ui/gfx/geometry/transform_util.h"
+ 
++#if BUILDFLAG(IS_AROS)
++#include "ui/ozone/platform/aros/aros_video_plane.h"
++#endif
++
+ namespace viz {
+ 
+ namespace {
+@@ -431,6 +435,15 @@ void DirectRenderer::DrawFrame(
+   bool skip_drawing_root_render_pass =
+       current_frame()->root_damage_rect.IsEmpty() && use_partial_swap_ &&
+       !needs_full_frame_redraw;
++#if BUILDFLAG(IS_AROS)
++  // A video on a plane of the display moved on, the picture of the window did
++  // not: keep it, whether the surface can swap a part or not.
++  if (needs_full_frame_redraw) {
++    ui::SetArosVideoOnlyFrame(false);
++  } else if (ui::IsArosVideoOnlyFrame()) {
++    skip_drawing_root_render_pass = true;
++  }
++#endif
+ 
+   // If partial swap is not used, and the frame can not be skipped, the whole
+   // frame has to be redrawn.
+diff --git a/components/viz/service/display/display.cc b/components/viz/service/display/display.cc
+index 366fa5b..41407c8 100644
+--- a/components/viz/service/display/display.cc
++++ b/components/viz/service/display/display.cc
+@@ -93,6 +93,10 @@
+ #include "ui/gfx/android/android_surface_control_compat.h"
+ #endif
+ 
++#if BUILDFLAG(IS_AROS)
++#include "ui/ozone/platform/aros/aros_video_plane.h"
++#endif
++
+ namespace viz {
+ 
+ namespace {
+@@ -972,6 +976,12 @@ bool Display::DrawAndSwap(const DrawAndSwapParams& params) {
+   }
+ 
+   bool should_swap = !disable_swap_until_resize_ && should_draw && size_matches;
++#if BUILDFLAG(IS_AROS)
++  if (should_draw && ui::IsArosVideoOnlyFrame()) {
++    ui::SetArosVideoOnlyFrame(false);
++    should_swap = false;
++  }
++#endif
+   if (should_swap) {
+     PresentationGroupTiming& presentation_group_timing =
+         pending_presentation_group_timings_.emplace_back();
+diff --git a/components/viz/service/display/overlay_processor_aros.cc b/components/viz/service/display/overlay_processor_aros.cc
+new file mode 100644
+index 0000000..9f23100
+--- /dev/null
++++ b/components/viz/service/display/overlay_processor_aros.cc
+@@ -0,0 +1,277 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 John Knipper
++
++#include "components/viz/service/display/overlay_processor_aros.h"
++
++#include <cmath>
++#include <optional>
++#include <utility>
++
++#include "base/logging.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/time/time.h"
++#include "cc/base/math_util.h"
++#include "components/viz/common/quads/aggregated_render_pass.h"
++#include "components/viz/common/quads/aggregated_render_pass_draw_quad.h"
++#include "components/viz/common/quads/texture_draw_quad.h"
++#include "components/viz/service/display/display_resource_provider.h"
++#include "components/viz/service/display/overlay_candidate.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/ozone/platform/aros/aros_video_plane.h"
++
++namespace viz {
++
++namespace {
++
++// HIDD_DISPLAY_DEFAULT_COLORKEY, as every display of AROS has it.
++constexpr SkColor4f kColorKey = {8 / 255.0f, 0, 8 / 255.0f, 1};
++
++// A video goes on the plane once nothing was over it for some frames, so that
++// controls fading in and out do not make it change places all the time.
++constexpr int kFramesBeforePlane = 6;
++
++// The screen still shows the key until the next picture of the window is
++// there, so the plane stays this long after its last use.
++constexpr base::TimeDelta kHideDelay = base::Milliseconds(300);
++
++// Where the quad goes in the window, when that is a plain rectangle.
++std::optional<gfx::Rect> TargetRect(const TextureDrawQuad& quad) {
++  const SharedQuadState& state = *quad.shared_quad_state;
++  if (!state.quad_to_target_transform.IsScaleOrTranslation() ||
++      state.quad_to_target_transform.rc(0, 0) <= 0 ||
++      state.quad_to_target_transform.rc(1, 1) <= 0) {
++    return std::nullopt;
++  }
++  const gfx::Rect rect = gfx::ToNearestRect(
++      state.quad_to_target_transform.MapRect(gfx::RectF(quad.rect)));
++  return rect.IsEmpty() ? std::nullopt : std::optional(rect);
++}
++
++// The texture coordinates show the whole visible part of the picture.
++bool ShowsWholePicture(const TextureDrawQuad& quad,
++                       const ui::ArosVideoPicture& picture,
++                       const gfx::Size& texture_size) {
++  const gfx::RectF shown = quad.GetUnnormalizedTexCoords(texture_size);
++  const gfx::RectF visible(picture.visible);
++  return std::abs(shown.x() - visible.x()) < 1 &&
++         std::abs(shown.y() - visible.y()) < 1 &&
++         std::abs(shown.right() - visible.right()) < 1 &&
++         std::abs(shown.bottom() - visible.bottom()) < 1;
++}
++
++// Something in front of the video lets it through in part: that quad.
++const DrawQuad* BlendedOver(const QuadList& quads,
++                   QuadList::Iterator video,
++                   const gfx::Rect& rect) {
++  for (auto it = quads.begin(); &**it != &**video; ++it) {
++    if (OverlayCandidate::IsInvisibleQuad(*it)) {
++      continue;
++    }
++    const SharedQuadState& state = *it->shared_quad_state;
++    gfx::RectF over = cc::MathUtil::MapClippedRect(
++        state.quad_to_target_transform, gfx::RectF(it->visible_rect));
++    if (state.clip_rect) {
++      over.Intersect(gfx::RectF(*state.clip_rect));
++    }
++    if (!over.Intersects(gfx::RectF(rect))) {
++      continue;
++    }
++    if (it->ShouldDrawWithBlending() ||
++        it->material == DrawQuad::Material::kAggregatedRenderPass) {
++      return *it;
++    }
++  }
++  return nullptr;
++}
++
++}  // namespace
++
++OverlayProcessorAros::OverlayProcessorAros(gfx::AcceleratedWidget widget)
++    : plane_(std::make_unique<ui::ArosVideoPlane>(widget)) {}
++
++OverlayProcessorAros::~OverlayProcessorAros() {
++  if (stream_) {
++    ui::SetArosVideoStreamOnPlane(stream_, false);
++  }
++}
++
++bool OverlayProcessorAros::IsOverlaySupported() const {
++  return true;
++}
++
++gfx::Rect OverlayProcessorAros::GetAndResetOverlayDamage() {
++  return gfx::Rect();
++}
++
++bool OverlayProcessorAros::NeedsSurfaceDamageRectList() const {
++  return true;
++}
++
++void OverlayProcessorAros::Hide() {
++  plane_->Hide();
++}
++
++void OverlayProcessorAros::ProcessForOverlays(
++    DisplayResourceProvider* resource_provider,
++    AggregatedRenderPassList* render_passes,
++    const SkM44& output_color_matrix,
++    SurfaceDamageRectList surface_damage_rect_list,
++    const PrimaryPlaneParams& primary_plane_params,
++    CandidateList* overlay_candidates,
++    gfx::Rect* damage_rect) {
++  ui::SetArosVideoOnlyFrame(false);
++
++  AggregatedRenderPass* const root = render_passes->back().get();
++  bool copied = false;
++  for (const auto& pass : *render_passes) {
++    copied |= !pass->copy_requests.empty();
++  }
++
++  // The largest video of the page, or the one that is on the plane already.
++  auto video = root->quad_list.end();
++  std::shared_ptr<ui::ArosVideoPicture> picture;
++  gfx::Rect rect;
++  for (auto it = root->quad_list.begin(); it != root->quad_list.end(); ++it) {
++    const auto* quad = it->DynamicCast<TextureDrawQuad>();
++    if (!quad || !quad->is_video_frame) {
++      continue;
++    }
++    auto found = ui::FindArosVideoPicture(
++        resource_provider->GetMailbox(quad->resource_id).name);
++    const std::optional<gfx::Rect> target = TargetRect(*quad);
++    if (!found || !target) {
++      continue;
++    }
++    const bool current = stream_ && found->stream == stream_;
++    if (!picture || current ||
++        (picture->stream != stream_ &&
++         target->size().Area64() > rect.size().Area64())) {
++      video = it;
++      picture = std::move(found);
++      rect = *target;
++    }
++  }
++
++  bool possible = false;
++  bool wanted = false;
++  std::string reason = "no video";
++  if (!picture) {
++    // Where it is, if the page has one.
++    for (const auto& pass : *render_passes) {
++      for (const auto* q : pass->quad_list) {
++        const auto* quad = q->DynamicCast<TextureDrawQuad>();
++        if (quad && quad->is_video_frame) {
++          reason = std::string(pass.get() == root ? "in the page, "
++                                                  : "in a pass of its own, ") +
++                   (ui::FindArosVideoPicture(
++                        resource_provider->GetMailbox(quad->resource_id).name)
++                        ? "turned"
++                        : "not decoded by the chip");
++        }
++      }
++    }
++  }
++  if (picture) {
++    const auto& quad = *TextureDrawQuad::MaterialCast(*video);
++    const SharedQuadState& state = *quad.shared_quad_state;
++    const DrawQuad* over = nullptr;
++    // What the plane can show at all ...
++    if (!gfx::Rect(primary_plane_params.viewport_size).Contains(rect) ||
++        (state.clip_rect && !state.clip_rect->Contains(rect)) ||
++        quad.visible_rect != quad.rect) {
++      reason = "cut off at " + rect.ToString();
++    } else if (picture->color_space.IsHDR()) {
++      reason = "HDR";
++    } else if (!ShowsWholePicture(quad, *picture,
++                                  resource_provider->GetResourceBackedSize(
++                                      quad.resource_id))) {
++      reason = "part of the picture";
++    } else {
++      possible = true;
++      // ... and whether the page looks the same with it.
++      if (copied) {
++        reason = "page copied";
++      } else if (state.opacity != 1.0f ||
++                 state.blend_mode != SkBlendMode::kSrcOver ||
++                 output_color_matrix != SkM44()) {
++        reason = "blended";
++      } else if ((over = BlendedOver(root->quad_list, video, rect))) {
++        reason = "under " +
++                 cc::MathUtil::MapEnclosingClippedRect(
++                     over->shared_quad_state->quad_to_target_transform,
++                     over->visible_rect)
++                     .ToString() +
++                 " material " + base::NumberToString(int(over->material));
++      } else {
++        wanted = true;
++        reason = "can go";
++      }
++    }
++  }
++  if (reason != reason_) {
++    LOG(INFO) << "[Chromium:Ozone:AROS] video for the plane: " << reason;
++    reason_ = std::move(reason);
++  }
++
++  good_frames_ = wanted ? good_frames_ + 1 : 0;
++  bool on_plane = wanted && (picture->stream == stream_ ||
++                             good_frames_ > kFramesBeforePlane);
++  const bool missing = picture && !picture->uploaded;
++  if (missing && !on_plane) {
++    // The texture does not have this picture: ask for it, and keep the plane
++    // until it comes.
++    if (asked_ != picture->id && picture->submit_again) {
++      asked_ = picture->id;
++      picture->submit_again.Run();
++    }
++    on_plane = possible;
++  }
++  if (on_plane) {
++    on_plane = plane_->Show(*picture, rect);
++  }
++
++  const void* const stream = on_plane ? picture->stream : nullptr;
++  if (stream_ && (stream_ != stream || !wanted)) {
++    ui::SetArosVideoStreamOnPlane(stream_, false);
++  }
++  if (!on_plane) {
++    if (stream_) {
++      // The video is drawn with the page again, or gone.
++      damage_rect->Union(rect_);
++      stream_ = nullptr;
++      rect_ = gfx::Rect();
++      hide_timer_.Start(FROM_HERE, kHideDelay, this,
++                        &OverlayProcessorAros::Hide);
++    }
++    return;
++  }
++  hide_timer_.Stop();
++  if (wanted) {
++    ui::SetArosVideoStreamOnPlane(stream, true);
++  }
++
++  const std::optional<size_t> damage_index =
++      video->shared_quad_state->overlay_damage_index;
++  root->ReplaceExistingQuadWithSolidColor(video, kColorKey,
++                                          SkBlendMode::kSrcOver);
++
++  if (stream != stream_ || rect != rect_) {
++    damage_rect->Union(rect_);
++    damage_rect->Union(rect);
++  } else if (damage_index) {
++    // The key is there: a new picture changes nothing in the window.
++    gfx::Rect rest;
++    for (size_t i = 0; i < surface_damage_rect_list.size(); ++i) {
++      if (i != *damage_index) {
++        rest.Union(surface_damage_rect_list[i]);
++      }
++    }
++    rest.Intersect(*damage_rect);
++    *damage_rect = rest;
++    ui::SetArosVideoOnlyFrame(rest.IsEmpty() && !copied);
++  }
++  stream_ = stream;
++  rect_ = rect;
++}
++
++}  // namespace viz
+diff --git a/components/viz/service/display/overlay_processor_aros.h b/components/viz/service/display/overlay_processor_aros.h
+new file mode 100644
+index 0000000..873a679
+--- /dev/null
++++ b/components/viz/service/display/overlay_processor_aros.h
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 John Knipper
++
++#ifndef COMPONENTS_VIZ_SERVICE_DISPLAY_OVERLAY_PROCESSOR_AROS_H_
++#define COMPONENTS_VIZ_SERVICE_DISPLAY_OVERLAY_PROCESSOR_AROS_H_
++
++#include <memory>
++#include <string>
++
++#include "base/memory/raw_ptr_exclusion.h"
++#include "base/timer/timer.h"
++#include "components/viz/service/display/overlay_processor_interface.h"
++#include "components/viz/service/viz_service_export.h"
++
++namespace ui {
++class ArosVideoPlane;
++struct ArosVideoPicture;
++}
++
++namespace viz {
++
++// Gives the video of a page to a plane of the display.  The plane lies below
++// the screen and is seen where the screen has the colour key, so the video's
++// quad is drawn in that colour.  What the page draws opaquely over the video
++// covers it; as soon as something translucent does, the video is composited
++// with the page again.
++class VIZ_SERVICE_EXPORT OverlayProcessorAros
++    : public OverlayProcessorInterface {
++ public:
++  explicit OverlayProcessorAros(gfx::AcceleratedWidget widget);
++  ~OverlayProcessorAros() override;
++
++  bool IsOverlaySupported() const override;
++  gfx::Rect GetAndResetOverlayDamage() override;
++  bool NeedsSurfaceDamageRectList() const override;
++  void ProcessForOverlays(DisplayResourceProvider* resource_provider,
++                          AggregatedRenderPassList* render_passes,
++                          const SkM44& output_color_matrix,
++                          SurfaceDamageRectList surface_damage_rect_list,
++                          const PrimaryPlaneParams& primary_plane_params,
++                          CandidateList* overlay_candidates,
++                          gfx::Rect* damage_rect) override;
++
++ private:
++  void Hide();
++
++  const std::unique_ptr<ui::ArosVideoPlane> plane_;
++  // The video whose key is on the screen, and where.
++  RAW_PTR_EXCLUSION const void* stream_ = nullptr;
++  gfx::Rect rect_;
++  // Frames in a row in which the video could go on the plane.
++  // Why the last video was or was not taken, for the log.
++  std::string reason_;
++  int good_frames_ = 0;
++  // Picture the submitter was asked for again.
++  uint64_t asked_ = 0;
++  base::OneShotTimer hide_timer_;
++};
++
++}  // namespace viz
++
++#endif  // COMPONENTS_VIZ_SERVICE_DISPLAY_OVERLAY_PROCESSOR_AROS_H_
+diff --git a/components/viz/service/display/overlay_processor_interface.cc b/components/viz/service/display/overlay_processor_interface.cc
+index 9d256f6..8cca80f 100644
+--- a/components/viz/service/display/overlay_processor_interface.cc
++++ b/components/viz/service/display/overlay_processor_interface.cc
+@@ -32,6 +32,10 @@
+ #include "ui/ozone/public/ozone_platform.h"
+ #endif
+ 
++#if BUILDFLAG(IS_AROS)
++#include "components/viz/service/display/overlay_processor_aros.h"
++#endif
++
+ namespace viz {
+ namespace {
+ 
+@@ -134,6 +138,11 @@ OverlayProcessorInterface::CreateOverlayProcessor(
+               .disable_video_overlay_if_moving));
+ 
+ #elif BUILDFLAG(IS_OZONE)
++#if BUILDFLAG(IS_AROS)
++  if (!capabilities.renderer_allocates_images) {
++    return std::make_unique<OverlayProcessorAros>(surface_handle);
++  }
++#endif
+ #if !BUILDFLAG(IS_CASTOS)
+   // In tests and Ozone/X11, we do not expect a buffer queue for the root
+   // render pass. For CastOS, we always need OverlayProcessorOzone.
+diff --git a/media/gfx/BUILD.gn b/media/gfx/BUILD.gn
+index a951989..5f71f29 100644
+--- a/media/gfx/BUILD.gn
++++ b/media/gfx/BUILD.gn
+@@ -57,6 +57,10 @@ source_set("gfx") {
+     "//ui/gl:gl_enums",
+   ]
+ 
++  if (is_aros) {
++    deps += [ "//ui/ozone/platform/aros" ]
++  }
++
+   configs += [ "//media:subcomponent_config" ]
+ }
+ 
+diff --git a/media/gfx/mappable_shared_image_video_frame_pool.cc b/media/gfx/mappable_shared_image_video_frame_pool.cc
+index 565f8a0..244bcf4 100644
+--- a/media/gfx/mappable_shared_image_video_frame_pool.cc
++++ b/media/gfx/mappable_shared_image_video_frame_pool.cc
+@@ -695,6 +695,14 @@ void MappableSharedImageVideoFramePool::PoolImpl::CreateHardwareFrame(
+   }
+ #endif
+ 
++#if BUILDFLAG(IS_AROS)
++  // The video chip wrote these; software decoders give planar frames.  They
++  // go to a plane of the display or are uploaded once from where they are.
++  if (pixel_format == PIXEL_FORMAT_NV12) {
++    passthrough = true;
++  }
++#endif
++
+   if (!video_frame->HasDirectCpuAccess()) {
+     // Already a hardware frame.
+     passthrough = true;
+diff --git a/media/gfx/video_resource_updater.cc b/media/gfx/video_resource_updater.cc
+index 7f84792..8234d09 100644
+--- a/media/gfx/video_resource_updater.cc
++++ b/media/gfx/video_resource_updater.cc
+@@ -57,6 +57,10 @@
+ #include "ui/gfx/video_types.h"
+ #include "ui/gl/gl_enums.h"
+ 
++#if BUILDFLAG(IS_AROS)
++#include "ui/ozone/platform/aros/aros_video_plane.h"
++#endif
++
+ namespace media {
+ namespace {
+ 
+@@ -248,6 +252,8 @@ viz::SharedImageFormat VideoPixelFormatToMultiPlanarSharedImageFormat(
+           PlaneConfig::kY_U_V, Subsampling::k444, ChannelFormat::k8);
+     case PIXEL_FORMAT_NV12:
+       return viz::MultiPlaneFormat::kNV12;
++    case PIXEL_FORMAT_P010LE:
++      return viz::MultiPlaneFormat::kP010;
+     case PIXEL_FORMAT_YUV420P10:
+       return viz::SharedImageFormat::MultiPlane(
+           PlaneConfig::kY_U_V, Subsampling::k420, ChannelFormat::k10);
+@@ -278,7 +284,6 @@ viz::SharedImageFormat VideoPixelFormatToMultiPlanarSharedImageFormat(
+           PlaneConfig::kY_U_V_A, Subsampling::k444, ChannelFormat::k8);
+     case PIXEL_FORMAT_NV16:
+     case PIXEL_FORMAT_NV24:
+-    case PIXEL_FORMAT_P010LE:
+     case PIXEL_FORMAT_P210LE:
+     case PIXEL_FORMAT_P410LE:
+     case PIXEL_FORMAT_ARGB:
+@@ -1019,6 +1024,11 @@ bool VideoResourceUpdater::WriteYUVPixelsForAllPlanesToTexture(
+     return true;
+   }
+ 
++  if (video_frame->format() == PIXEL_FORMAT_P010LE) {
++    // The 10 bits are at the top of 16 already.
++    bits_per_channel = 16;
++  }
++
+   CHECK(!resource->is_software());
+   auto yuv_si_format = resource->format();
+   std::array<SkPixmap, SkYUVAInfo::kMaxPlanes> pixmaps = {};
+@@ -1100,7 +1110,9 @@ bool VideoResourceUpdater::WriteYUVPixelsForAllPlanesToTexture(
+             video_stride_bytes,
+             reinterpret_cast<uint16_t*>(upload_pixels_[plane_index].data()),
+             upload_image_stride, libyuv_multiplier,
+-            resource_size_pixels.width(), resource_size_pixels.height());
++            resource_size_pixels.width() *
++                yuv_si_format.NumChannelsInPlane(plane_index),
++            resource_size_pixels.height());
+       } else if (needs_bit_downshifting) {
+         DCHECK(yuv_si_format.channel_format() ==
+                viz::SharedImageFormat::ChannelFormat::k8);
+@@ -1169,6 +1181,36 @@ bool VideoResourceUpdater::WriteYUVPixelsForAllPlanesToTexture(
+   return true;
+ }
+ 
++#if BUILDFLAG(IS_AROS)
++namespace {
++
++// Files the frame where the compositor finds it by |mailbox|.  True when the
++// texture needs the pixels.
++bool FileForPlane(scoped_refptr<VideoFrame> frame,
++                  const gpu::Mailbox& mailbox) {
++  const bool ten_bits = frame->format() == PIXEL_FORMAT_P010LE;
++  if ((!ten_bits && frame->format() != PIXEL_FORMAT_NV12) ||
++      !ui::ArosVideoStreamScope::CurrentStream()) {
++    ui::ForgetArosVideoPicture(mailbox.name);
++    return true;
++  }
++  auto picture = std::make_shared<ui::ArosVideoPicture>();
++  picture->id = frame->unique_id().GetUnsafeValue();
++  picture->luma = frame->data(VideoFrame::Plane::kY);
++  picture->chroma = frame->data(VideoFrame::Plane::kUV);
++  picture->luma_stride = frame->stride(VideoFrame::Plane::kY);
++  picture->chroma_stride = frame->stride(VideoFrame::Plane::kUV);
++  picture->ten_bits = ten_bits;
++  picture->visible = frame->visible_rect();
++  picture->color_space = frame->ColorSpace();
++  picture->release =
++      base::BindOnce([](scoped_refptr<VideoFrame>) {}, std::move(frame));
++  return ui::FileArosVideoPicture(mailbox.name, std::move(picture));
++}
++
++}  // namespace
++#endif
++
+ VideoFrameExternalResource VideoResourceUpdater::CreateForSoftwareFrame(
+     scoped_refptr<VideoFrame> video_frame) {
+   TRACE_EVENT0("media", "VideoResourceUpdater::CreateForSoftwareFrame");
+@@ -1287,6 +1329,12 @@ VideoFrameExternalResource VideoResourceUpdater::CreateForSoftwareFrame(
+   }
+ 
+   CHECK(output_si_format.is_multi_plane());
++#if BUILDFLAG(IS_AROS)
++  if (!FileForPlane(video_frame, frame_resource->shared_image()->mailbox())) {
++    // The compositor shows the frame on a plane of the display and takes it
++    // from where the decoder left it.
++  } else
++#endif
+   if (!WriteYUVPixelsForAllPlanesToTexture(video_frame, frame_resource,
+                                            bits_per_channel)) {
+     // Return empty resource if this fails.
+@@ -1328,6 +1376,13 @@ void VideoResourceUpdater::RecycleResource(uint32_t resource_id,
+     (*resource_it)->UpdateSyncToken(sync_token);
+   }
+ 
++#if BUILDFLAG(IS_AROS)
++  if ((*resource_it)->shared_image()) {
++    ui::ForgetArosVideoPicture(
++        (*resource_it)->shared_image()->mailbox().name);
++  }
++#endif
++
+   if (lost_resource) {
+     all_resources_.erase(resource_it);
+   } else {
+diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
+index 04b8d18..714610c 100644
+--- a/third_party/blink/renderer/platform/BUILD.gn
++++ b/third_party/blink/renderer/platform/BUILD.gn
+@@ -2022,6 +2022,10 @@ component("platform") {
+     sources = []
+     public_deps += [ "//build/config/aros/blink_platform_library:blink_platform_library_imports" ]
+   }
++
++  if (is_aros) {
++    deps += [ "//ui/ozone/platform/aros" ]
++  }
+ }
+ 
+ if (is_aros && aros_blink_platform_library_only) {
+diff --git a/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc b/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
+index 56f7bfc..cea0e13 100644
+--- a/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
++++ b/third_party/blink/renderer/platform/graphics/video_frame_submitter.cc
+@@ -8,6 +8,7 @@
+ #include <optional>
+ #include <utility>
+ 
++#include "base/task/bind_post_task.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/memory/weak_ptr.h"
+@@ -41,6 +42,10 @@
+ #include "third_party/perfetto/include/perfetto/tracing/track.h"
+ #include "ui/gfx/presentation_feedback.h"
+ 
++#if BUILDFLAG(IS_AROS)
++#include "ui/ozone/platform/aros/aros_video_plane.h"
++#endif
++
+ namespace blink {
+ 
+ namespace {
+@@ -832,6 +837,13 @@ bool VideoFrameSubmitter::SubmitFrame(
+     roughness_reporter_->FrameSubmitted(frame_token, *video_frame.get(),
+                                         last_begin_frame_args_.interval);
+   }
++#if BUILDFLAG(IS_AROS)
++  ui::ArosVideoStreamScope stream_scope(
++      this, base::BindPostTask(
++                task_runner_,
++                base::BindRepeating(&VideoFrameSubmitter::SubmitLastFrameAgain,
++                                    weak_ptr_factory_.GetWeakPtr())));
++#endif
+   auto compositor_frame = CreateCompositorFrame(
+       frame_token, begin_frame_ack, std::move(video_frame), transform);
+ 
+@@ -909,6 +921,25 @@ void VideoFrameSubmitter::SubmitSingleFrame() {
+   }
+ }
+ 
++#if BUILDFLAG(IS_AROS)
++void VideoFrameSubmitter::SubmitLastFrameAgain() {
++  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
++  if (!compositor_frame_sink_ || !ShouldSubmit() || !last_frame_id_) {
++    return;
++  }
++  if (waiting_for_compositor_ack_ > 0) {
++    task_runner_->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(&VideoFrameSubmitter::SubmitLastFrameAgain,
++                       weak_ptr_factory_.GetWeakPtr()),
++        base::Milliseconds(8));
++    return;
++  }
++  last_frame_id_.reset();
++  SubmitSingleFrame();
++}
++#endif
++
+ bool VideoFrameSubmitter::ShouldSubmit() const {
+   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+   return (is_surface_visible_ && is_page_visible_) || force_submit_;
+diff --git a/third_party/blink/renderer/platform/graphics/video_frame_submitter.h b/third_party/blink/renderer/platform/graphics/video_frame_submitter.h
+index 01ccb31..622f73d 100644
+--- a/third_party/blink/renderer/platform/graphics/video_frame_submitter.h
++++ b/third_party/blink/renderer/platform/graphics/video_frame_submitter.h
+@@ -152,6 +152,12 @@ class PLATFORM_EXPORT VideoFrameSubmitter
+   // the first frame or to submit a final frame before ending rendering.
+   void SubmitSingleFrame();
+ 
++#if BUILDFLAG(IS_AROS)
++  // The compositor had the last frame on a plane of the display and now needs
++  // it in a texture.
++  void SubmitLastFrameAgain();
++#endif
++
+   // Return whether the submitter should submit frames based on its current
+   // state. It's important to only submit when this is true to save memory. See
+   // comments above and in UpdateSubmissionState().
+diff --git a/ui/ozone/platform/aros/BUILD.gn b/ui/ozone/platform/aros/BUILD.gn
+index 954dca3..83cd6a9 100644
+--- a/ui/ozone/platform/aros/BUILD.gn
++++ b/ui/ozone/platform/aros/BUILD.gn
+@@ -8,6 +8,9 @@ import("//third_party/angle/gni/angle.gni")
+ # //cef resolves CefWindowInfo::window through aros_native_window.h.
+ visibility = [
+   "//cef/*",
++  "//components/viz/service",
++  "//media/gfx",
++  "//third_party/blink/renderer/platform",
+   "//ui/ozone/*",
+ ]
+ 
+@@ -20,6 +23,8 @@ source_set("aros") {
+     "aros_screen.h",
+     "aros_surface_factory.cc",
+     "aros_surface_factory.h",
++    "aros_video_plane.cc",
++    "aros_video_plane.h",
+     "aros_window.cc",
+     "aros_window.h",
+     "aros_window_manager.cc",
+diff --git a/ui/ozone/platform/aros/aros_native_window.h b/ui/ozone/platform/aros/aros_native_window.h
+index 9554753..c028a10 100644
+--- a/ui/ozone/platform/aros/aros_native_window.h
++++ b/ui/ozone/platform/aros/aros_native_window.h
+@@ -5,6 +5,7 @@
+ #ifndef UI_OZONE_PLATFORM_AROS_AROS_NATIVE_WINDOW_H_
+ #define UI_OZONE_PLATFORM_AROS_AROS_NATIVE_WINDOW_H_
+ 
++#include "base/functional/function_ref.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
+ struct Window;
+@@ -20,6 +21,11 @@ namespace ui {
+ // Browser-process UI thread; valid until the owning PlatformWindow closes.
+ struct Window* GetArosNativeWindow(gfx::AcceleratedWidget widget);
+ 
++// Calls |function| with that window, which stays open until it returns.  From
++// any thread; not called when there is no window.
++void WithArosNativeWindow(gfx::AcceleratedWidget widget,
++                          base::FunctionRef<void(struct Window*)> function);
++
+ }  // namespace ui
+ 
+ #endif  // UI_OZONE_PLATFORM_AROS_AROS_NATIVE_WINDOW_H_
+diff --git a/ui/ozone/platform/aros/aros_video_plane.cc b/ui/ozone/platform/aros/aros_video_plane.cc
+new file mode 100644
+index 0000000..49ae592
+--- /dev/null
++++ b/ui/ozone/platform/aros/aros_video_plane.cc
+@@ -0,0 +1,340 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 John Knipper
++
++#include "ui/ozone/platform/aros/aros_video_plane.h"
++
++#include <array>
++#include <cstring>
++#include <map>
++#include <set>
++#include <utility>
++
++#include "base/logging.h"
++#include "base/no_destructor.h"
++#include "base/synchronization/lock.h"
++#include "ui/ozone/platform/aros/aros_native_window.h"
++
++#include <cybergraphx/cgxvideo.h>
++#include <exec/libraries.h>
++#include <intuition/intuition.h>
++#include <intuition/screens.h>
++#include <proto/exec.h>
++
++struct Library* CGXVideoBase = nullptr;
++
++#include <proto/cgxvideo.h>
++
++#undef Remove
++
++namespace ui {
++
++namespace {
++
++using Name = std::array<int8_t, 16>;
++
++struct Pictures {
++  base::Lock lock;
++  std::map<Name, std::shared_ptr<ArosVideoPicture>> filed;
++  std::set<const void*> on_plane;
++};
++
++Pictures& GetPictures() {
++  static base::NoDestructor<Pictures> pictures;
++  return *pictures;
++}
++
++Name ToName(const int8_t* name) {
++  Name result;
++  std::memcpy(result.data(), name, result.size());
++  return result;
++}
++
++thread_local const void* t_stream = nullptr;
++thread_local base::RepeatingClosure* t_submit_again = nullptr;
++thread_local bool t_video_only = false;
++
++bool OpenCgxVideo() {
++  // Opened once for the process: the compositor's thread is the only user.
++  static const bool opened = [] {
++    CGXVideoBase = OpenLibrary("cgxvideo.library", 43);
++    return CGXVideoBase != nullptr;
++  }();
++  return opened;
++}
++
++// A video the display did not take there is not offered again for so long.
++constexpr base::TimeDelta kRefusedFor = base::Seconds(2);
++
++int ToVideoColorSpace(const gfx::ColorSpace& color_space, int height) {
++  switch (color_space.GetMatrixID()) {
++    case gfx::ColorSpace::MatrixID::BT709:
++      return VOCS_BT709;
++    case gfx::ColorSpace::MatrixID::BT2020_NCL:
++      return VOCS_BT2020;
++    case gfx::ColorSpace::MatrixID::SMPTE170M:
++    case gfx::ColorSpace::MatrixID::BT470BG:
++      return VOCS_BT601;
++    default:
++      return height >= 720 ? VOCS_BT709 : VOCS_BT601;
++  }
++}
++
++}  // namespace
++
++ArosVideoPicture::ArosVideoPicture() = default;
++ArosVideoPicture::~ArosVideoPicture() {
++  if (release) {
++    std::move(release).Run();
++  }
++}
++
++ArosVideoStreamScope::ArosVideoStreamScope(const void* stream,
++                                           base::RepeatingClosure submit_again) {
++  t_stream = stream;
++  t_submit_again = new base::RepeatingClosure(std::move(submit_again));
++}
++
++ArosVideoStreamScope::~ArosVideoStreamScope() {
++  t_stream = nullptr;
++  delete std::exchange(t_submit_again, nullptr);
++}
++
++// static
++const void* ArosVideoStreamScope::CurrentStream() {
++  return t_stream;
++}
++
++bool FileArosVideoPicture(const int8_t* name,
++                          std::shared_ptr<ArosVideoPicture> picture) {
++  picture->stream = t_stream;
++  if (t_submit_again) {
++    picture->submit_again = *t_submit_again;
++  }
++  Pictures& pictures = GetPictures();
++  std::shared_ptr<ArosVideoPicture> old;  // released outside the lock
++  base::AutoLock lock(pictures.lock);
++  const bool upload = !t_stream || !pictures.on_plane.contains(t_stream);
++  picture->uploaded = upload;
++  auto& slot = pictures.filed[ToName(name)];
++  old = std::exchange(slot, std::move(picture));
++  return upload;
++}
++
++void ForgetArosVideoPicture(const int8_t* name) {
++  Pictures& pictures = GetPictures();
++  std::shared_ptr<ArosVideoPicture> old;
++  base::AutoLock lock(pictures.lock);
++  if (auto it = pictures.filed.find(ToName(name)); it != pictures.filed.end()) {
++    old = std::move(it->second);
++    pictures.filed.erase(it);
++  }
++}
++
++std::shared_ptr<ArosVideoPicture> FindArosVideoPicture(const int8_t* name) {
++  Pictures& pictures = GetPictures();
++  base::AutoLock lock(pictures.lock);
++  const auto it = pictures.filed.find(ToName(name));
++  return it == pictures.filed.end() ? nullptr : it->second;
++}
++
++void SetArosVideoStreamOnPlane(const void* stream, bool on_plane) {
++  Pictures& pictures = GetPictures();
++  base::AutoLock lock(pictures.lock);
++  if (on_plane) {
++    pictures.on_plane.insert(stream);
++  } else {
++    pictures.on_plane.erase(stream);
++  }
++}
++
++void SetArosVideoOnlyFrame(bool video_only) {
++  t_video_only = video_only;
++}
++
++bool IsArosVideoOnlyFrame() {
++  return t_video_only;
++}
++
++ArosVideoPlane::ArosVideoPlane(gfx::AcceleratedWidget widget)
++    : widget_(widget) {}
++
++ArosVideoPlane::~ArosVideoPlane() {
++  Hide();
++}
++
++void ArosVideoPlane::Hide() {
++  if (auto* handle =
++          static_cast<VLayerHandle*>(std::exchange(handle_, nullptr))) {
++    // The library itself detached it if the window has closed since.
++    DetachVLayer(handle);
++    DeleteVLayerHandle(handle);
++  }
++  window_ = nullptr;
++}
++
++void ArosVideoPlane::Refuse(const gfx::Size& size,
++                            const gfx::Rect& dest,
++                            bool ten_bits) {
++  refused_size_ = size;
++  refused_dest_ = dest;
++  refused_ten_bits_ = ten_bits;
++  refused_at_ = base::TimeTicks::Now();
++}
++
++bool ArosVideoPlane::Fill(const ArosVideoPicture& picture) {
++  auto* handle = static_cast<VLayerHandle*>(handle_);
++  if (!LockVLayer(handle)) {
++    return false;
++  }
++  auto* const base =
++      reinterpret_cast<uint8_t*>(GetVLayerAttr(handle, VOA_BaseAddress));
++  const size_t pitch = GetVLayerAttr(handle, VOA_Modulo);
++  const size_t offset = GetVLayerAttr(handle, VOA_BaseOffset1);
++  const size_t unit = ten_bits_ ? 2 : 1;
++  const size_t row = size_.width() * unit;
++  const bool usable = base && offset && pitch >= row;
++  if (usable) {
++    const uint8_t* luma = picture.luma +
++                          picture.visible.y() * picture.luma_stride +
++                          picture.visible.x() * unit;
++    const uint8_t* chroma = picture.chroma +
++                            picture.visible.y() / 2 * picture.chroma_stride +
++                            picture.visible.x() * unit;
++    uint8_t* to = base;
++    for (int y = 0; y < size_.height(); ++y) {
++      std::memcpy(to, luma, row);
++      to += pitch;
++      luma += picture.luma_stride;
++    }
++    to = base + offset;
++    for (int y = 0; y < size_.height() / 2; ++y) {
++      std::memcpy(to, chroma, row);
++      to += pitch;
++      chroma += picture.chroma_stride;
++    }
++  }
++  UnlockVLayer(handle);
++  if (usable) {
++    SwapVLayerBuffer(handle);
++    picture_ = picture.id;
++  }
++  return usable;
++}
++
++bool ArosVideoPlane::Show(const ArosVideoPicture& picture,
++                          const gfx::Rect& dest) {
++  if (!OpenCgxVideo()) {
++    return false;
++  }
++  // Chroma is there for pairs of pixels and rows.
++  const gfx::Size size(picture.visible.width() & ~1,
++                       picture.visible.height() & ~1);
++  if (size.IsEmpty() || dest.IsEmpty() || (picture.visible.x() & 1) ||
++      (picture.visible.y() & 1)) {
++    return false;
++  }
++  const int color_space = ToVideoColorSpace(picture.color_space, size.height());
++  const int color_range =
++      picture.color_space.GetRangeID() == gfx::ColorSpace::RangeID::FULL
++          ? VOCR_FULL
++          : VOCR_LIMITED;
++
++  bool result = false;
++  WithArosNativeWindow(widget_, [&](struct Window* window) {
++    const gfx::Size client(
++        window->Width - window->BorderLeft - window->BorderRight,
++        window->Height - window->BorderTop - window->BorderBottom);
++    if (!gfx::Rect(client).Contains(dest)) {
++      return;
++    }
++    const ULONG left = dest.x();
++    const ULONG top = dest.y();
++    const ULONG right = client.width() - dest.right();
++    const ULONG bottom = client.height() - dest.bottom();
++
++    if (handle_ && (window != window_ || size != size_ ||
++                    picture.ten_bits != ten_bits_)) {
++      Hide();
++    }
++    if (handle_) {
++      auto* handle = static_cast<VLayerHandle*>(handle_);
++      if (color_space != color_space_ || color_range != color_range_) {
++        struct TagItem tags[] = {
++            {VOA_ColorSpace, static_cast<IPTR>(color_space)},
++            {VOA_ColorRange, static_cast<IPTR>(color_range)},
++            {TAG_DONE, 0}};
++        SetVLayerAttrTagList(handle, tags);
++      }
++      if (dest != dest_ || client != client_) {
++        struct TagItem tags[] = {{VOA_LeftIndent, left},
++                                 {VOA_TopIndent, top},
++                                 {VOA_RightIndent, right},
++                                 {VOA_BottomIndent, bottom},
++                                 {TAG_DONE, 0}};
++        SetVLayerAttrTagList(handle, tags);
++      }
++      result = (picture.id == picture_ || Fill(picture)) &&
++               GetVLayerAttr(handle, VOA_Shown);
++      if (!result) {
++        Refuse(size, dest, picture.ten_bits);
++      }
++    } else {
++      if (refused_size_ == size && refused_dest_ == dest &&
++          refused_ten_bits_ == picture.ten_bits &&
++          base::TimeTicks::Now() - refused_at_ < kRefusedFor) {
++        return;
++      }
++      ULONG error = 0;
++      struct TagItem create[] = {
++          {VOA_SrcType, static_cast<IPTR>(picture.ten_bits
++                                              ? SRCFMT_YCbCr420_P010
++                                              : SRCFMT_YCbCr420_NV12)},
++          {VOA_SrcWidth, static_cast<IPTR>(size.width())},
++          {VOA_SrcHeight, static_cast<IPTR>(size.height())},
++          {VOA_MultiBuffer, 3},
++          {VOA_UseColorKey, TRUE},
++          {VOA_ColorSpace, static_cast<IPTR>(color_space)},
++          {VOA_ColorRange, static_cast<IPTR>(color_range)},
++          {VOA_Error, reinterpret_cast<IPTR>(&error)},
++          {TAG_DONE, 0}};
++      handle_ = CreateVLayerHandleTagList(window->WScreen, create);
++      if (handle_) {
++        auto* handle = static_cast<VLayerHandle*>(handle_);
++        size_ = size;
++        ten_bits_ = picture.ten_bits;
++        struct TagItem attach[] = {{VOA_LeftIndent, left},
++                                   {VOA_TopIndent, top},
++                                   {VOA_RightIndent, right},
++                                   {VOA_BottomIndent, bottom},
++                                   {TAG_DONE, 0}};
++        // The key the page is drawn with is fixed: any other display is not
++        // for us.
++        if (GetVLayerAttr(handle, VOA_ColorKey) != 0x00080008) {
++          error = VOERR_INVSCRMODE;
++        } else if (Fill(picture)) {
++          error = AttachVLayerTagList(handle, window, attach);
++          // Attached and not shown: scaled further than the display can.
++          result = !error && GetVLayerAttr(handle, VOA_Shown);
++        }
++        window_ = window;
++      }
++      LOG(INFO) << "[Chromium:Ozone:AROS] video plane "
++                << (result ? "opened " : "refused ") << size.ToString()
++                << (picture.ten_bits ? " P010" : " NV12") << " in "
++                << dest.ToString() << " error=" << error;
++      if (!result) {
++        Refuse(size, dest, picture.ten_bits);
++      }
++    }
++    color_space_ = color_space;
++    color_range_ = color_range;
++    dest_ = dest;
++    client_ = client;
++  });
++  if (!result) {
++    Hide();
++  }
++  return result;
++}
++
++}  // namespace ui
+diff --git a/ui/ozone/platform/aros/aros_video_plane.h b/ui/ozone/platform/aros/aros_video_plane.h
+new file mode 100644
+index 0000000..ea11a99
+--- /dev/null
++++ b/ui/ozone/platform/aros/aros_video_plane.h
+@@ -0,0 +1,115 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 John Knipper
++
++#ifndef UI_OZONE_PLATFORM_AROS_AROS_VIDEO_PLANE_H_
++#define UI_OZONE_PLATFORM_AROS_AROS_VIDEO_PLANE_H_
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include <memory>
++
++#include "base/functional/callback.h"
++#include "base/time/time.h"
++#include "ui/gfx/color_space.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/gfx/native_ui_types.h"
++
++// Video on a plane of the display instead of in the compositor's picture.
++//
++// The renderer, the compositor and the browser are threads of one process, so
++// a decoded picture can go from the thread that submits it to the compositor
++// by its address.  The submitter files every picture under the name of the
++// texture it would go into; while the compositor shows the stream on a plane
++// the picture is not put into that texture at all.
++
++namespace ui {
++
++// A decoded 4:2:0 picture: luma, then U and V interleaved, 8 bits or 10 bits
++// at the top of 16.
++struct ArosVideoPicture {
++  ArosVideoPicture();
++  ~ArosVideoPicture();
++
++  uint64_t id = 0;
++  const void* stream = nullptr;
++  const uint8_t* luma = nullptr;
++  const uint8_t* chroma = nullptr;
++  size_t luma_stride = 0;
++  size_t chroma_stride = 0;
++  bool ten_bits = false;
++  // The part to show, in pixels of the picture.
++  gfx::Rect visible;
++  gfx::ColorSpace color_space;
++  // The texture has the picture too.
++  bool uploaded = true;
++  // Asks the submitter for the same picture again, in the texture this time.
++  base::RepeatingClosure submit_again;
++  // Keeps the memory; runs with the last reference.
++  base::OnceClosure release;
++};
++
++// While one lives, pictures filed by this thread belong to |stream|.
++class ArosVideoStreamScope {
++ public:
++  ArosVideoStreamScope(const void* stream, base::RepeatingClosure submit_again);
++  ~ArosVideoStreamScope();
++  ArosVideoStreamScope(const ArosVideoStreamScope&) = delete;
++  ArosVideoStreamScope& operator=(const ArosVideoStreamScope&) = delete;
++
++  static const void* CurrentStream();
++};
++
++// Files |picture| under |name| (16 bytes, a gpu::Mailbox) in place of the one
++// there.  True when the texture needs it as well.
++bool FileArosVideoPicture(const int8_t* name,
++                          std::shared_ptr<ArosVideoPicture> picture);
++void ForgetArosVideoPicture(const int8_t* name);
++std::shared_ptr<ArosVideoPicture> FindArosVideoPicture(const int8_t* name);
++// Whether the pictures of |stream| can stay out of their textures.
++void SetArosVideoStreamOnPlane(const void* stream, bool on_plane);
++
++// Set by the compositor when the video on its plane was all that changed: the
++// picture of the window stays as it is.  For the thread's current frame.
++void SetArosVideoOnlyFrame(bool video_only);
++bool IsArosVideoOnlyFrame();
++
++// One plane over a window, by cgxvideo.library.
++class ArosVideoPlane {
++ public:
++  explicit ArosVideoPlane(gfx::AcceleratedWidget widget);
++  ~ArosVideoPlane();
++  ArosVideoPlane(const ArosVideoPlane&) = delete;
++  ArosVideoPlane& operator=(const ArosVideoPlane&) = delete;
++
++  // Shows |picture| in |dest| of the window's client area.  False when the
++  // display has no plane for it; what was there is gone then.
++  bool Show(const ArosVideoPicture& picture, const gfx::Rect& dest);
++  void Hide();
++  bool shown() const { return handle_ != nullptr; }
++
++ private:
++  void Refuse(const gfx::Size& size, const gfx::Rect& dest, bool ten_bits);
++  bool Fill(const ArosVideoPicture& picture);
++
++  const gfx::AcceleratedWidget widget_;
++  void* handle_ = nullptr;
++  void* window_ = nullptr;
++  // The screen and the kind of picture the display refused last.
++  gfx::Size refused_size_;
++  gfx::Rect refused_dest_;
++  base::TimeTicks refused_at_;
++  bool refused_ten_bits_ = false;
++  gfx::Size size_;
++  gfx::Size client_;
++  bool ten_bits_ = false;
++  int color_space_ = 0;
++  int color_range_ = 0;
++  uint64_t picture_ = 0;
++  gfx::Rect dest_;
++};
++
++}  // namespace ui
++
++#endif  // UI_OZONE_PLATFORM_AROS_AROS_VIDEO_PLANE_H_
+diff --git a/ui/ozone/platform/aros/aros_window_manager.cc b/ui/ozone/platform/aros/aros_window_manager.cc
+index 380f53e..7c275a2 100644
+--- a/ui/ozone/platform/aros/aros_window_manager.cc
++++ b/ui/ozone/platform/aros/aros_window_manager.cc
+@@ -241,6 +241,30 @@ struct Window* GetArosNativeWindow(gfx::AcceleratedWidget widget) {
+                           : nullptr;
+ }
+ 
++void ArosWindowManager::WithNativeWindow(
++    gfx::AcceleratedWidget widget,
++    base::FunctionRef<void(struct Window*)> function) {
++  // A window leaves the map before it is closed.
++  base::AutoLock lock(lock_);
++  const auto window_it = windows_.find(widget);
++  if (window_it == windows_.end()) {
++    return;
++  }
++  for (const auto& native_window : native_windows_) {
++    if (native_window.second == window_it->second) {
++      function(native_window.first);
++      return;
++    }
++  }
++}
++
++void WithArosNativeWindow(gfx::AcceleratedWidget widget,
++                          base::FunctionRef<void(struct Window*)> function) {
++  if (g_window_manager) {
++    g_window_manager->WithNativeWindow(widget, function);
++  }
++}
++
+ ArosWindow* ArosWindowManager::GetWindow(gfx::AcceleratedWidget widget) {
+   base::AutoLock lock(lock_);
+   const auto window_it = windows_.find(widget);
+diff --git a/ui/ozone/platform/aros/aros_window_manager.h b/ui/ozone/platform/aros/aros_window_manager.h
+index 636ed52..3bf2d11 100644
+--- a/ui/ozone/platform/aros/aros_window_manager.h
++++ b/ui/ozone/platform/aros/aros_window_manager.h
+@@ -15,6 +15,7 @@
+ #include <vulkan/vulkan_aros.h>
+ #endif
+ 
++#include "base/functional/function_ref.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/raw_ptr_exclusion.h"
+ #include "base/synchronization/lock.h"
+@@ -55,6 +56,8 @@ class ArosWindowManager {
+   void ReleaseNativeResources();
+ 
+   struct Window* GetNativeWindow(gfx::AcceleratedWidget widget);
++  void WithNativeWindow(gfx::AcceleratedWidget widget,
++                        base::FunctionRef<void(struct Window*)> function);
+   ArosWindow* GetWindow(gfx::AcceleratedWidget widget);
+   ArosWindow* GetWindowForNative(struct Window* native_window);
+   // The ArosWindow owning Intuition's currently active window, if it is

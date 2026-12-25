@@ -1,0 +1,57 @@
+diff --git a/chrome/common/chrome_paths_aros.cc b/chrome/common/chrome_paths_aros.cc
+index aa3d4e9..8688683 100644
+--- a/chrome/common/chrome_paths_aros.cc
++++ b/chrome/common/chrome_paths_aros.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "chrome/common/chrome_paths_internal.h"
+ 
++#include <string.h>
++
++#include <string>
++
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+ #include "base/path_service.h"
+@@ -16,6 +20,7 @@ namespace chrome {
+ namespace {
+ 
+ constexpr char kProfileAssign[] = "PROFILE:";
++constexpr char kHomeAssign[] = "HOME:";
+ constexpr char kProfileUserDataDirectory[] =
+     "PROFILE:Applications/Chromium";
+ constexpr char kProfileCacheDirectory[] = "PROFILE:Cache/Chromium";
+@@ -23,22 +28,30 @@ constexpr char kLegacyUserDataDirectory[] = "PROGDIR:Profiles";
+ constexpr char kVolatileUserDataDirectory[] = "RAM:Chromium";
+ constexpr char kVolatileUserDirectory[] = "RAM:";
+ 
+-bool HasUserProfile() {
++bool HasDrawer(const char* assign) {
+   // Probing an absent AROS assign through stat/Lock opens a system requester.
+   // Check the DOS name registry before asking whether its target is a drawer.
+   constexpr ULONG flags = LDF_READ | LDF_ASSIGNS | LDF_VOLUMES | LDF_DEVICES;
+   struct DosList* list = LockDosList(flags);
+   if (!list)
+     return false;
+-  const bool present = FindDosEntry(list, "PROFILE", flags) != nullptr;
++  const std::string name(assign, strlen(assign) - 1);
++  const bool present = FindDosEntry(list, name.c_str(), flags) != nullptr;
+   UnLockDosList(flags);
+-  return present && base::DirectoryExists(base::FilePath(kProfileAssign));
++  return present && base::DirectoryExists(base::FilePath(assign));
++}
++
++bool HasUserProfile() {
++  return HasDrawer(kProfileAssign);
+ }
+ 
+ base::FilePath GetUserDirectory(const char* name) {
+   if (HasUserProfile()) {
+     return base::FilePath(kProfileAssign).Append(name);
+   }
++  if (HasDrawer(kHomeAssign)) {
++    return base::FilePath(kHomeAssign).Append(name);
++  }
+   return base::FilePath(kVolatileUserDirectory).Append(name);
+ }
+ 

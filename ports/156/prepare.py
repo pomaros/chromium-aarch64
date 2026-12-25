@@ -187,7 +187,8 @@ def main():
                   "blink-attribute-triggers.patch",
                   "blink-no-event.patch", "blink-canvas-atom.patch",
                   "blink-animation-atoms.patch", "blink-svg-names.patch",
-                  "scale-aware.patch", "real-memory.patch", "hardware-video.patch"):
+                  "scale-aware.patch", "real-memory.patch", "hardware-video.patch",
+                  "video-plane.patch", "user-drawers.patch"):
         overlay(src, patch, a.check)
     overlay(src / "third_party/ffmpeg", "ffmpeg-arm64-tables.patch", a.check)
     overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)
@@ -213,6 +214,7 @@ def main():
     overlay(work / "aros-web", "cef-host-omnibox.patch", a.check)
     overlay(work / "aros-web", "cef-host-ram-media.patch", a.check)
     overlay(work / "aros-web", "cef-host-profile.patch", a.check)
+    overlay(work / "aros-web", "cef-host-names.patch", a.check)
     overlay(src / "cef", "cef-api.patch", a.check)
     overlay(src / "cef", "cef-standalone.patch", a.check)
     overlay(src / "cef", "cef-standalone-prefs.patch", a.check)

@@ -8,6 +8,7 @@ interface and Chromium's side of it, not a library for a particular machine.
 - [videodecoder.h](videodecoder/videodecoder.h) and
   [videodecoder.conf](videodecoder/videodecoder.conf): the interface, six calls.
 - `hardware-video.patch`: `ArosVideoDecoder` in Chromium's `media/filters`.
+- `video-plane.patch`: videos shown by the display itself, where it can.
 
 ## What Chromium does with it
 
@@ -28,6 +29,34 @@ on a machine without one.
 The decoder has a thread of its own, because the library wants every call from
 the task that opened it and a call returns when the picture is ready. A picture
 is copied once into a Chromium frame.
+
+## Video on a plane of the display
+
+A display can show a video itself: it takes the decoded picture from memory,
+converts its colours and scales it, below the picture of the desktop. Chromium
+uses that through `cgxvideo.library` (`video-plane.patch`). The page then has the
+colour key where the video goes, and the graphics chip does nothing for a video
+that plays.
+
+The largest video of a page goes on the plane when it is entirely in the window,
+opaque and not rotated, when nothing translucent covers it, and when the library
+says with `VOA_Shown` that the display can show it. Otherwise the page draws it as
+before. Controls that fade in over a video bring it back into the page until they
+are gone. HDR videos stay in the page, where Chromium converts them.
+
+The library has to take NV12 or P010, `VOA_UseColorKey`, and give the key
+0x00080008. A screenshot has the colour key in place of the video.
+
+On an M1, share of one core for all of Chromium, in a window at 60 frames per
+second:
+
+| | Plane | Page |
+| --- | ---: | ---: |
+| H.264 1920x1080 | 11 % | 18 % |
+| VP9 1920x1080, 10 bits | 15 % | 31 % |
+
+In full screen at 3840x2160 the plane drops no pictures, where the page drops 5 to 10
+of 60 in a second.
 
 ## Write a library for another machine
 
