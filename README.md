@@ -21,7 +21,7 @@ On a MacBook Air M1 running PomAROS, as of 24 December 2026:
 | Video and sound | Work: VP8, VP9, H.264 and AAC, YouTube included (H.264 and AAC need the [media build](ports/156/README.md#optional-avc-and-aac-build)). VP9, H.264 and HEVC are decoded by the video hardware where there is a [`videodecoder.library`](ports/156/HARDWARE-VIDEO.md), everything else by the CPU |
 | Protected video | Works with Google's Widevine module. Disney+ plays a film. The module decodes on the CPU too |
 | Hardware video decoding | VP9, H.264 and HEVC on the M1, 8 and 10 bits (H.264 8 bits only), up to 4K at 60 frames per second |
-| AV1, HEVC | Not available |
+| AV1 | Not available. HEVC needs the video hardware, there is no decoder on the CPU for it |
 | Safety | One process and no sandbox: a test build, not a browser for daily use |
 
 An ARM64 virtual machine in QEMU runs it too, with everything drawn by the CPU.
