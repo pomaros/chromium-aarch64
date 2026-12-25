@@ -1,0 +1,279 @@
+diff --git a/ui/ozone/platform/aros/aros_window.cc b/ui/ozone/platform/aros/aros_window.cc
+index 71aabcb..798e0f7 100644
+--- a/ui/ozone/platform/aros/aros_window.cc
++++ b/ui/ozone/platform/aros/aros_window.cc
+@@ -5,7 +5,9 @@
+ #include "ui/ozone/platform/aros/aros_window.h"
+ 
+ #include <algorithm>
++#include <utility>
+ 
++#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/logging.h"
+@@ -27,6 +29,7 @@
+ #include <cybergraphx/cybergraphics.h>
+ #include <devices/inputevent.h>
+ #include <devices/rawkeycodes.h>
++#include <graphics/layers.h>
+ #include <intuition/intuition.h>
+ #include <intuition/screens.h>
+ #include <proto/cybergraphics.h>
+@@ -530,7 +533,10 @@ bool ArosWindow::OpenNativeWindow(NativeMode mode) {
+       mode == NativeMode::kOwnScreen, WA_Activate,
+       visible_ && mode != NativeMode::kNormal, WA_Hidden, !visible_,
+       WA_AutoAdjust, TRUE, WA_SmartRefresh, TRUE, WA_ReportMouse, TRUE,
+-      WA_RMBTrap, TRUE, WA_ScaleAware, TRUE, TAG_DONE);
++      WA_RMBTrap, TRUE, WA_ScaleAware, TRUE,
++      // Chromium draws all of its inside; until then what was there stays,
++      // not a grey field.
++      WA_BackFill, reinterpret_cast<IPTR>(LAYERS_NOBACKFILL), TAG_DONE);
+   if (!native) {
+     LOG(ERROR) << "[Chromium:Ozone:AROS] OpenWindowTags failed widget="
+                << widget_ << " requested=" << client.ToString();
+@@ -596,6 +602,52 @@ void ArosWindow::CloseNativeWindow() {
+   CloseWindow(native);
+ }
+ 
++bool ArosWindow::FillWorkbenchScreen(bool fill) {
++  if (!window_ || !use_standard_frame_ || native_mode_ == NativeMode::kOwnScreen ||
++      own_screen_requested_ || ParentScreen()) {
++    return false;
++  }
++  const NativeMode mode = fill ? NativeMode::kFullscreen : NativeMode::kNormal;
++  if (mode == native_mode_) {
++    return true;
++  }
++  const gfx::Rect old_bounds = bounds_;
++  if (fill) {
++    windowed_box_ = gfx::Rect(window_->LeftEdge, window_->TopEdge,
++                              window_->Width, window_->Height);
++    bounds_ = GetPrimaryArosScreenGeometry().bounds;
++  } else {
++    if (windowed_box_.IsEmpty()) {
++      return false;
++    }
++    bounds_ = gfx::Rect(
++        windowed_box_.x() + window_->BorderLeft,
++        windowed_box_.y() + window_->BorderTop,
++        windowed_box_.width() - window_->BorderLeft - window_->BorderRight,
++        windowed_box_.height() - window_->BorderTop - window_->BorderBottom);
++  }
++  native_mode_ = mode;
++  if (!fill) {
++    restored_bounds_.reset();
++  }
++  SetClientBox();
++  if (fill) {
++    WindowToFront(window_);
++  }
++  LOG(INFO) << "[Chromium:Ozone:AROS] " << (fill ? "fills" : "leaves")
++            << " the screen widget=" << widget_
++            << " client=" << bounds_.ToString();
++  delegate_->OnBoundsChanged({bounds_.origin() != old_bounds.origin()});
++  return true;
++}
++
++void ArosWindow::SetClientBox() {
++  ChangeWindowBox(window_, bounds_.x() - window_->BorderLeft,
++                  bounds_.y() - window_->BorderTop,
++                  bounds_.width() + window_->BorderLeft + window_->BorderRight,
++                  bounds_.height() + window_->BorderTop + window_->BorderBottom);
++}
++
+ void ArosWindow::SwitchNativeMode(NativeMode mode) {
+   if (shutting_down_ || !window_ || mode == native_mode_) {
+     return;
+@@ -760,7 +812,7 @@ void ArosWindow::ApplyNativeTitle() {
+   if (native_mode_ == NativeMode::kOwnScreen) {
+     // The window has no title bar there; the screen's shows the page.
+     SetWindowTitles(window_, keep, text);
+-  } else if (native_mode_ == NativeMode::kNormal && use_standard_frame_) {
++  } else if (use_standard_frame_) {
+     SetWindowTitles(window_, text, keep);
+   }
+ }
+@@ -791,12 +843,16 @@ void ArosWindow::SetFullscreen(bool fullscreen, int64_t target_display_id) {
+     if (!restored_bounds_) {
+       restored_bounds_ = bounds_;
+     }
+-    switch_later(own_screen_requested_ ? NativeMode::kOwnScreen
+-                                       : NativeMode::kFullscreen);
++    if (!FillWorkbenchScreen(true)) {
++      switch_later(own_screen_requested_ ? NativeMode::kOwnScreen
++                                         : NativeMode::kFullscreen);
++    }
+     own_screen_requested_ = false;
+     UpdateWindowState(PlatformWindowState::kFullScreen);
+   } else if (window_state_ == PlatformWindowState::kFullScreen) {
+-    switch_later(NativeMode::kNormal);
++    if (!FillWorkbenchScreen(false)) {
++      switch_later(NativeMode::kNormal);
++    }
+     UpdateWindowState(PlatformWindowState::kNormal);
+   }
+ }
+@@ -953,9 +1009,20 @@ void ArosWindow::SetCursor(scoped_refptr<PlatformCursor> cursor) {
+     return;
+   }
+ 
+-  ResetNativeCursor();
++  // From the old pointer to the new one in one step: the configured pointer
++  // in between shows as a flicker while a page changes its cursor often.
++  uint16_t* const old_sprite = std::exchange(cursor_sprite_data_, nullptr);
++  absl::Cleanup free_old = [this, old_sprite] {
++    if (old_sprite) {
++      if (!cursor_sprite_data_ && window_->Pointer == old_sprite) {
++        ClearPointer(window_);
++      }
++      FreeVec(old_sprite);
++    }
++  };
+   cursor_ = std::move(cursor);
+   if (!cursor_) {
++    ClearPointer(window_);
+     return;
+   }
+ 
+@@ -964,7 +1031,7 @@ void ArosWindow::SetCursor(scoped_refptr<PlatformCursor> cursor) {
+   const mojom::CursorType type = bitmap_cursor->type();
+ 
+   if (type == mojom::CursorType::kNull || type == mojom::CursorType::kPointer) {
+-    // ResetNativeCursor() already restored the screen's configured pointer.
++    ClearPointer(window_);
+     VLOG(1) << "[Chromium:Ozone:AROS] installed configured cursor type="
+             << type;
+     return;
+@@ -1096,7 +1163,12 @@ void ArosWindow::HandleNativeEvent(uint32_t message_class,
+     case IDCMP_CHANGESCALE:
+       // The delegate reads the display's scale again when its bounds change.
+       ArosScreen::RefreshPrimaryDisplay();
+-      UpdateBoundsFromNative(/*notify_delegate=*/false);
++      if (native_mode_ == NativeMode::kFullscreen && use_standard_frame_) {
++        bounds_ = GetPrimaryArosScreenGeometry().bounds;
++        SetClientBox();
++      } else {
++        UpdateBoundsFromNative(/*notify_delegate=*/false);
++      }
+       delegate_->OnBoundsChanged({/*origin_changed=*/true});
+       break;
+     case IDCMP_REFRESHWINDOW:
+diff --git a/ui/ozone/platform/aros/aros_window.h b/ui/ozone/platform/aros/aros_window.h
+index e2bc1bb..eabd163 100644
+--- a/ui/ozone/platform/aros/aros_window.h
++++ b/ui/ozone/platform/aros/aros_window.h
+@@ -100,11 +100,18 @@ class ArosWindow : public PlatformWindow {
+   // How the Intuition window is shown. F11 fills the Workbench screen with
+   // a borderless window; Alt+F11 opens a screen of Chromium's own, which can
+   // be dragged down or flipped away like any AROS screen. Intuition cannot
+-  // change a window's border or screen in place, so a mode change reopens it.
++  // change a window's border or screen in place: to fill the Workbench screen
++  // the window grows until its border is outside, and a change of screen
++  // reopens it.
+   enum class NativeMode { kNormal, kFullscreen, kOwnScreen };
+   bool OpenNativeWindow(NativeMode mode);
+   void CloseNativeWindow();
+   void SwitchNativeMode(NativeMode mode);
++  // The same window over all of the Workbench screen and back, in one step.
++  // False when that takes another window.
++  bool FillWorkbenchScreen(bool fill);
++  // Puts the window's inside where bounds_ says.
++  void SetClientBox();
+   // A menu or popup opens on its parent's screen.
+   struct Screen* ParentScreen() const;
+   // Shows title_ where this mode has a title: the window bar, or the screen
+@@ -158,6 +165,8 @@ class ArosWindow : public PlatformWindow {
+   scoped_refptr<PlatformCursor> cursor_;
+   gfx::Rect bounds_;
+   std::optional<gfx::Rect> restored_bounds_;
++  // The outer box of the window before it filled the screen.
++  gfx::Rect windowed_box_;
+   // The page title in Latin-1, as Intuition draws it.
+   std::string title_;
+   PlatformWindowState window_state_ = PlatformWindowState::kNormal;
+diff --git a/ui/ozone/platform/aros/gl_ozone_egl_aros.cc b/ui/ozone/platform/aros/gl_ozone_egl_aros.cc
+index 062dcfa..d3e1356 100644
+--- a/ui/ozone/platform/aros/gl_ozone_egl_aros.cc
++++ b/ui/ozone/platform/aros/gl_ozone_egl_aros.cc
+@@ -8,6 +8,8 @@
+ 
+ #include <utility>
+ 
++#include <intuition/intuition.h>
++
+ #include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/logging.h"
+@@ -19,6 +21,7 @@
+ #include "ui/gl/gl_surface.h"
+ #include "ui/gl/gl_surface_egl.h"
+ #include "ui/ozone/platform/aros/aros_egl_library.h"
++#include "ui/ozone/platform/aros/aros_native_window.h"
+ #include "ui/ozone/platform/aros/aros_window_manager.h"
+ 
+ #if defined(AROS_OZONE_ANGLE)
+@@ -55,12 +58,16 @@ constexpr char kArosMissingWindowGLSurfaceSurfaceless[] = "surfaceless";
+ 
+ class ArosViewGLSurfaceEGL final : public gl::NativeViewGLSurfaceEGL {
+  public:
+-  ArosViewGLSurfaceEGL(gl::GLDisplayEGL* display, EGLNativeWindowType window)
+-      : NativeViewGLSurfaceEGL(display, window, nullptr) {}
++  ArosViewGLSurfaceEGL(gl::GLDisplayEGL* display,
++                       EGLNativeWindowType window,
++                       gfx::AcceleratedWidget widget)
++      : NativeViewGLSurfaceEGL(display, window, nullptr), widget_(widget) {}
+ 
+   gfx::SwapResult SwapBuffers(PresentationCallback callback,
+                               gfx::FrameData /*data*/) override {
+-    const bool presented = eglSwapBuffers(GetEGLDisplay(), GetHandle());
++    // Taken as shown when it is left out: the next picture replaces it.
++    const bool presented =
++        !FitsWindow() || eglSwapBuffers(GetEGLDisplay(), GetHandle());
+     const gfx::SwapResult result =
+         presented ? gfx::SwapResult::SWAP_ACK : gfx::SwapResult::SWAP_FAILED;
+ 
+@@ -80,6 +87,33 @@ class ArosViewGLSurfaceEGL final : public gl::NativeViewGLSurfaceEGL {
+ 
+  protected:
+   ~ArosViewGLSurfaceEGL() override = default;
++
++ private:
++  // The window takes another size at once, full screen above all, and the
++  // pictures drawn for the old one still come.  In the buffer of the new size
++  // they leave a part that nobody drew.  Those are left out, but for no
++  // longer than this: while the user drags the border none may ever fit.
++  static constexpr base::TimeDelta kMaxLeftOut = base::Milliseconds(300);
++
++  bool FitsWindow() {
++    bool fits = true;
++    WithArosNativeWindow(widget_, [&](struct Window* window) {
++      fits = window->Width - window->BorderLeft - window->BorderRight ==
++                 GetSize().width() &&
++             window->Height - window->BorderTop - window->BorderBottom ==
++                 GetSize().height();
++    });
++    const base::TimeTicks now = base::TimeTicks::Now();
++    if (fits) {
++      misfits_since_ = base::TimeTicks();
++    } else if (misfits_since_.is_null()) {
++      misfits_since_ = now;
++    }
++    return fits || now - misfits_since_ > kMaxLeftOut;
++  }
++
++  const gfx::AcceleratedWidget widget_;
++  base::TimeTicks misfits_since_;
+ };
+ 
+ }  // namespace
+@@ -123,7 +157,8 @@ scoped_refptr<gl::GLSurface> GLOzoneEGLAros::CreateViewGLSurface(
+   LOG(INFO) << "[Chromium:Ozone:AROS:EGL] creating window surface widget="
+             << window << " native=" << native_window;
+   return gl::InitializeGLSurface(
+-      base::MakeRefCounted<ArosViewGLSurfaceEGL>(egl_display, egl_window));
++      base::MakeRefCounted<ArosViewGLSurfaceEGL>(egl_display, egl_window,
++                                                 window));
+ }
+ 
+ scoped_refptr<gl::GLSurface> GLOzoneEGLAros::CreateOffscreenGLSurface(

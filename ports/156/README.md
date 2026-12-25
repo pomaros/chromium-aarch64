@@ -238,6 +238,10 @@ forced the interpreter: restore `gin/v8_initializer.cc` before running
 
 ### Window scale
 
+`window-changes.patch` makes the window itself grow for full screen and shrink
+back, leaves out frames that were drawn for its old size, and changes the pointer
+in one step, without the configured one in between.
+
 `scale-aware.patch` declares the browser window scale aware
 (`WA_ScaleAware`) and uses the screen's scale as Chromium's device scale.
 Without it, Intuition keeps a private copy of the window and copies every frame

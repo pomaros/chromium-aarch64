@@ -188,7 +188,7 @@ def main():
                   "blink-no-event.patch", "blink-canvas-atom.patch",
                   "blink-animation-atoms.patch", "blink-svg-names.patch",
                   "scale-aware.patch", "real-memory.patch", "hardware-video.patch",
-                  "video-plane.patch", "user-drawers.patch"):
+                  "video-plane.patch", "window-changes.patch", "user-drawers.patch"):
         overlay(src, patch, a.check)
     overlay(src / "third_party/ffmpeg", "ffmpeg-arm64-tables.patch", a.check)
     overlay(src / "third_party/skia", "skia-font-streams.patch", a.check)

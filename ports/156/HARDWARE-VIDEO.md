@@ -55,8 +55,13 @@ second:
 | H.264 1920x1080 | 11 % | 18 % |
 | VP9 1920x1080, 10 bits | 15 % | 31 % |
 
-In full screen at 3840x2160 the plane drops no pictures, where the page drops 5 to 10
-of 60 in a second.
+In full screen at 3840x2160 the display takes 60 pictures a second. Over 195 seconds,
+with the changes to full screen and back, 59 of 11687 pictures were dropped. In the
+page it is 5 to 10 of 60 in a second.
+
+Changing between plane and page leaves out the frames whose texture has no picture
+yet, so that no old picture shows. No log and no screenshot tells whether the plane is
+really visible: look at the display, or film it.
 
 ## Write a library for another machine
 

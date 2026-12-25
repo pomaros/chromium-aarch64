@@ -18,7 +18,7 @@ index c41528b..05a03b9 100644
      sources += [
        "display/overlay_processor_delegated_support.cc",
 diff --git a/components/viz/service/display/direct_renderer.cc b/components/viz/service/display/direct_renderer.cc
-index a663cf7..e942f56 100644
+index a663cf7..54da7e4 100644
 --- a/components/viz/service/display/direct_renderer.cc
 +++ b/components/viz/service/display/direct_renderer.cc
 @@ -53,6 +53,10 @@
@@ -39,7 +39,7 @@ index a663cf7..e942f56 100644
 +#if BUILDFLAG(IS_AROS)
 +  // A video on a plane of the display moved on, the picture of the window did
 +  // not: keep it, whether the surface can swap a part or not.
-+  if (needs_full_frame_redraw) {
++  if (needs_full_frame_redraw && !ui::IsArosHeldFrame()) {
 +    ui::SetArosVideoOnlyFrame(false);
 +  } else if (ui::IsArosVideoOnlyFrame()) {
 +    skip_drawing_root_render_pass = true;
@@ -78,10 +78,10 @@ index 366fa5b..41407c8 100644
          pending_presentation_group_timings_.emplace_back();
 diff --git a/components/viz/service/display/overlay_processor_aros.cc b/components/viz/service/display/overlay_processor_aros.cc
 new file mode 100644
-index 0000000..9f23100
+index 0000000..d20e5d6
 --- /dev/null
 +++ b/components/viz/service/display/overlay_processor_aros.cc
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,298 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 John Knipper
 +
@@ -113,6 +113,9 @@ index 0000000..9f23100
 +// A video goes on the plane once nothing was over it for some frames, so that
 +// controls fading in and out do not make it change places all the time.
 +constexpr int kFramesBeforePlane = 6;
++
++// Going back to the page takes a frame or two until the texture is there.
++constexpr int kMaxHeldFrames = 10;
 +
 +// The screen still shows the key until the next picture of the window is
 +// there, so the plane stays this long after its last use.
@@ -204,6 +207,7 @@ index 0000000..9f23100
 +    CandidateList* overlay_candidates,
 +    gfx::Rect* damage_rect) {
 +  ui::SetArosVideoOnlyFrame(false);
++  ui::SetArosHeldFrame(false);
 +
 +  AggregatedRenderPass* const root = render_passes->back().get();
 +  bool copied = false;
@@ -309,6 +313,23 @@ index 0000000..9f23100
 +      picture->submit_again.Run();
 +    }
 +    on_plane = possible;
++    if (!possible && !copied && picture->stream == stream_ &&
++        held_frames_ < kMaxHeldFrames) {
++      // Drawn now, the video would be a black hole in the page. What is on
++      // the display stays until its texture has a picture, which the next one
++      // only gets when the submitter knows that the plane is not enough.
++      ui::SetArosVideoStreamOnPlane(stream_, false);
++      ++held_frames_;
++      *damage_rect = gfx::Rect();
++      ui::SetArosVideoOnlyFrame(true);
++      ui::SetArosHeldFrame(true);
++      return;
++    }
++  }
++  const bool held = held_frames_ > 0;
++  if (held) {
++    held_frames_ = 0;
++    *damage_rect = gfx::Rect(primary_plane_params.viewport_size);
 +  }
 +  if (on_plane) {
 +    on_plane = plane_->Show(*picture, rect);
@@ -342,7 +363,7 @@ index 0000000..9f23100
 +  if (stream != stream_ || rect != rect_) {
 +    damage_rect->Union(rect_);
 +    damage_rect->Union(rect);
-+  } else if (damage_index) {
++  } else if (damage_index && !held) {
 +    // The key is there: a new picture changes nothing in the window.
 +    gfx::Rect rest;
 +    for (size_t i = 0; i < surface_damage_rect_list.size(); ++i) {
@@ -361,10 +382,10 @@ index 0000000..9f23100
 +}  // namespace viz
 diff --git a/components/viz/service/display/overlay_processor_aros.h b/components/viz/service/display/overlay_processor_aros.h
 new file mode 100644
-index 0000000..873a679
+index 0000000..51cc87d
 --- /dev/null
 +++ b/components/viz/service/display/overlay_processor_aros.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,63 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 John Knipper
 +
@@ -419,6 +440,7 @@ index 0000000..873a679
 +  // Why the last video was or was not taken, for the log.
 +  std::string reason_;
 +  int good_frames_ = 0;
++  int held_frames_ = 0;
 +  // Picture the submitter was asked for again.
 +  uint64_t asked_ = 0;
 +  base::OneShotTimer hide_timer_;
@@ -751,15 +773,16 @@ index 9554753..c028a10 100644
  #endif  // UI_OZONE_PLATFORM_AROS_AROS_NATIVE_WINDOW_H_
 diff --git a/ui/ozone/platform/aros/aros_video_plane.cc b/ui/ozone/platform/aros/aros_video_plane.cc
 new file mode 100644
-index 0000000..49ae592
+index 0000000..f713b53
 --- /dev/null
 +++ b/ui/ozone/platform/aros/aros_video_plane.cc
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,385 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 John Knipper
 +
 +#include "ui/ozone/platform/aros/aros_video_plane.h"
 +
++#include <algorithm>
 +#include <array>
 +#include <cstring>
 +#include <map>
@@ -809,6 +832,7 @@ index 0000000..49ae592
 +thread_local const void* t_stream = nullptr;
 +thread_local base::RepeatingClosure* t_submit_again = nullptr;
 +thread_local bool t_video_only = false;
++thread_local bool t_held = false;
 +
 +bool OpenCgxVideo() {
 +  // Opened once for the process: the compositor's thread is the only user.
@@ -819,8 +843,10 @@ index 0000000..49ae592
 +  return opened;
 +}
 +
-+// A video the display did not take there is not offered again for so long.
++// A video the display did not take there is not offered again for so long,
++// then for twice as long each time.
 +constexpr base::TimeDelta kRefusedFor = base::Seconds(2);
++constexpr base::TimeDelta kRefusedForMost = base::Seconds(64);
 +
 +int ToVideoColorSpace(const gfx::ColorSpace& color_space, int height) {
 +  switch (color_space.GetMatrixID()) {
@@ -912,6 +938,14 @@ index 0000000..49ae592
 +  return t_video_only;
 +}
 +
++void SetArosHeldFrame(bool held) {
++  t_held = held;
++}
++
++bool IsArosHeldFrame() {
++  return t_held;
++}
++
 +ArosVideoPlane::ArosVideoPlane(gfx::AcceleratedWidget widget)
 +    : widget_(widget) {}
 +
@@ -927,6 +961,7 @@ index 0000000..49ae592
 +    DeleteVLayerHandle(handle);
 +  }
 +  window_ = nullptr;
++  attached_ = false;
 +}
 +
 +void ArosVideoPlane::Refuse(const gfx::Size& size,
@@ -936,6 +971,8 @@ index 0000000..49ae592
 +  refused_dest_ = dest;
 +  refused_ten_bits_ = ten_bits;
 +  refused_at_ = base::TimeTicks::Now();
++  // Not again and again: each try costs three pictures of memory.
++  refused_for_ = std::min(refused_for_ * 2, kRefusedForMost);
 +}
 +
 +bool ArosVideoPlane::Fill(const ArosVideoPicture& picture) {
@@ -990,12 +1027,39 @@ index 0000000..49ae592
 +      (picture.visible.y() & 1)) {
 +    return false;
 +  }
++  if (!Prepare(picture, size, dest)) {
++    Hide();
++    return false;
++  }
++  // Without the lock of the windows: this copies the picture and can wait for
++  // the display.  A window that closes meanwhile takes the layer with it.
++  auto* handle = static_cast<VLayerHandle*>(handle_);
++  bool result = picture.id == picture_ || Fill(picture);
++  if (result && !attached_) {
++    result = Attach();
++    LOG(INFO) << "[Chromium:Ozone:AROS] video plane "
++              << (result ? "opened " : "refused ") << size.ToString()
++              << (picture.ten_bits ? " P010" : " NV12") << " in "
++              << dest.ToString();
++  }
++  // Attached and not shown: scaled further than the display can, or hidden.
++  if (!result || !GetVLayerAttr(handle, VOA_Shown)) {
++    Refuse(size, dest, picture.ten_bits);
++    Hide();
++    return false;
++  }
++  refused_for_ = kRefusedFor;
++  return true;
++}
++
++bool ArosVideoPlane::Prepare(const ArosVideoPicture& picture,
++                             const gfx::Size& size,
++                             const gfx::Rect& dest) {
 +  const int color_space = ToVideoColorSpace(picture.color_space, size.height());
 +  const int color_range =
 +      picture.color_space.GetRangeID() == gfx::ColorSpace::RangeID::FULL
 +          ? VOCR_FULL
 +          : VOCR_LIMITED;
-+
 +  bool result = false;
 +  WithArosNativeWindow(widget_, [&](struct Window* window) {
 +    const gfx::Size client(
@@ -1004,17 +1068,11 @@ index 0000000..49ae592
 +    if (!gfx::Rect(client).Contains(dest)) {
 +      return;
 +    }
-+    const ULONG left = dest.x();
-+    const ULONG top = dest.y();
-+    const ULONG right = client.width() - dest.right();
-+    const ULONG bottom = client.height() - dest.bottom();
-+
 +    if (handle_ && (window != window_ || size != size_ ||
 +                    picture.ten_bits != ten_bits_)) {
 +      Hide();
 +    }
-+    if (handle_) {
-+      auto* handle = static_cast<VLayerHandle*>(handle_);
++    if (auto* handle = static_cast<VLayerHandle*>(handle_)) {
 +      if (color_space != color_space_ || color_range != color_range_) {
 +        struct TagItem tags[] = {
 +            {VOA_ColorSpace, static_cast<IPTR>(color_space)},
@@ -1023,22 +1081,21 @@ index 0000000..49ae592
 +        SetVLayerAttrTagList(handle, tags);
 +      }
 +      if (dest != dest_ || client != client_) {
-+        struct TagItem tags[] = {{VOA_LeftIndent, left},
-+                                 {VOA_TopIndent, top},
-+                                 {VOA_RightIndent, right},
-+                                 {VOA_BottomIndent, bottom},
-+                                 {TAG_DONE, 0}};
++        struct TagItem tags[] = {
++            {VOA_LeftIndent, static_cast<IPTR>(dest.x())},
++            {VOA_TopIndent, static_cast<IPTR>(dest.y())},
++            {VOA_RightIndent, static_cast<IPTR>(client.width() - dest.right())},
++            {VOA_BottomIndent,
++             static_cast<IPTR>(client.height() - dest.bottom())},
++            {TAG_DONE, 0}};
 +        SetVLayerAttrTagList(handle, tags);
 +      }
-+      result = (picture.id == picture_ || Fill(picture)) &&
-+               GetVLayerAttr(handle, VOA_Shown);
-+      if (!result) {
-+        Refuse(size, dest, picture.ten_bits);
-+      }
 +    } else {
-+      if (refused_size_ == size && refused_dest_ == dest &&
-+          refused_ten_bits_ == picture.ten_bits &&
-+          base::TimeTicks::Now() - refused_at_ < kRefusedFor) {
++      const bool same = refused_size_ == size && refused_dest_ == dest &&
++                        refused_ten_bits_ == picture.ten_bits;
++      if (!same) {
++        refused_for_ = kRefusedFor;
++      } else if (base::TimeTicks::Now() - refused_at_ < refused_for_) {
 +        return;
 +      }
 +      ULONG error = 0;
@@ -1054,53 +1111,63 @@ index 0000000..49ae592
 +          {VOA_ColorRange, static_cast<IPTR>(color_range)},
 +          {VOA_Error, reinterpret_cast<IPTR>(&error)},
 +          {TAG_DONE, 0}};
-+      handle_ = CreateVLayerHandleTagList(window->WScreen, create);
-+      if (handle_) {
-+        auto* handle = static_cast<VLayerHandle*>(handle_);
-+        size_ = size;
-+        ten_bits_ = picture.ten_bits;
-+        struct TagItem attach[] = {{VOA_LeftIndent, left},
-+                                   {VOA_TopIndent, top},
-+                                   {VOA_RightIndent, right},
-+                                   {VOA_BottomIndent, bottom},
-+                                   {TAG_DONE, 0}};
-+        // The key the page is drawn with is fixed: any other display is not
-+        // for us.
-+        if (GetVLayerAttr(handle, VOA_ColorKey) != 0x00080008) {
-+          error = VOERR_INVSCRMODE;
-+        } else if (Fill(picture)) {
-+          error = AttachVLayerTagList(handle, window, attach);
-+          // Attached and not shown: scaled further than the display can.
-+          result = !error && GetVLayerAttr(handle, VOA_Shown);
-+        }
-+        window_ = window;
++      auto* layer = CreateVLayerHandleTagList(window->WScreen, create);
++      // The key the page is drawn with is fixed: any other display is not
++      // for us.
++      if (layer && GetVLayerAttr(layer, VOA_ColorKey) != 0x00080008) {
++        DeleteVLayerHandle(layer);
++        layer = nullptr;
 +      }
-+      LOG(INFO) << "[Chromium:Ozone:AROS] video plane "
-+                << (result ? "opened " : "refused ") << size.ToString()
-+                << (picture.ten_bits ? " P010" : " NV12") << " in "
-+                << dest.ToString() << " error=" << error;
-+      if (!result) {
++      if (!layer) {
++        LOG(INFO) << "[Chromium:Ozone:AROS] no video plane for "
++                  << size.ToString() << " error=" << error;
 +        Refuse(size, dest, picture.ten_bits);
++        return;
 +      }
++      handle_ = layer;
++      size_ = size;
++      ten_bits_ = picture.ten_bits;
++      window_ = window;
++      picture_ = 0;
++      attached_ = false;
 +    }
 +    color_space_ = color_space;
 +    color_range_ = color_range;
 +    dest_ = dest;
 +    client_ = client;
++    result = true;
 +  });
-+  if (!result) {
-+    Hide();
-+  }
++  return result;
++}
++
++bool ArosVideoPlane::Attach() {
++  bool result = false;
++  WithArosNativeWindow(widget_, [&](struct Window* window) {
++    if (window != window_) {
++      return;
++    }
++    struct TagItem attach[] = {
++        {VOA_LeftIndent, static_cast<IPTR>(dest_.x())},
++        {VOA_TopIndent, static_cast<IPTR>(dest_.y())},
++        {VOA_RightIndent, static_cast<IPTR>(client_.width() - dest_.right())},
++        {VOA_BottomIndent,
++         static_cast<IPTR>(client_.height() - dest_.bottom())},
++        {TAG_DONE, 0}};
++    auto* handle = static_cast<VLayerHandle*>(handle_);
++    result = !AttachVLayerTagList(handle, window, attach);
++    attached_ = result;
++    result = result && GetVLayerAttr(handle, VOA_Shown);
++  });
 +  return result;
 +}
 +
 +}  // namespace ui
 diff --git a/ui/ozone/platform/aros/aros_video_plane.h b/ui/ozone/platform/aros/aros_video_plane.h
 new file mode 100644
-index 0000000..ea11a99
+index 0000000..e5382c3
 --- /dev/null
 +++ b/ui/ozone/platform/aros/aros_video_plane.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,126 @@
 +// SPDX-License-Identifier: MIT
 +// Copyright (c) 2026 John Knipper
 +
@@ -1177,6 +1244,10 @@ index 0000000..ea11a99
 +// picture of the window stays as it is.  For the thread's current frame.
 +void SetArosVideoOnlyFrame(bool video_only);
 +bool IsArosVideoOnlyFrame();
++// Likewise, for a frame that must not be drawn at all, not even when the
++// window has another size: a texture in it has no picture yet.
++void SetArosHeldFrame(bool held);
++bool IsArosHeldFrame();
 +
 +// One plane over a window, by cgxvideo.library.
 +class ArosVideoPlane {
@@ -1194,15 +1265,22 @@ index 0000000..ea11a99
 +
 + private:
 +  void Refuse(const gfx::Size& size, const gfx::Rect& dest, bool ten_bits);
++  // The layer for |picture|, with the lock of the windows held.
++  bool Prepare(const ArosVideoPicture& picture,
++               const gfx::Size& size,
++               const gfx::Rect& dest);
++  bool Attach();
 +  bool Fill(const ArosVideoPicture& picture);
 +
 +  const gfx::AcceleratedWidget widget_;
 +  void* handle_ = nullptr;
 +  void* window_ = nullptr;
++  bool attached_ = false;
 +  // The screen and the kind of picture the display refused last.
 +  gfx::Size refused_size_;
 +  gfx::Rect refused_dest_;
 +  base::TimeTicks refused_at_;
++  base::TimeDelta refused_for_ = base::Seconds(2);
 +  bool refused_ten_bits_ = false;
 +  gfx::Size size_;
 +  gfx::Size client_;
