@@ -1,0 +1,39 @@
+Clang 20.1.0 in C++23: a static table that takes the address of a reference
+declared 'extern const T&' has to hold the address of the object, not of the
+reference variable (P2280, LLVM PR 129952).
+
+By Bo Ståle Kopperud. The two hunks are an unchanged copy from his Chromium
+port in pull request 3 of terminills/chromium-aros-patches.
+
+Apply with "patch -p1" in the directory of the LLVM sources that holds clang,
+or with "patch -p2" in clang-20.1.0.src.
+
+--- a/clang/lib/AST/ExprConstant.cpp
++++ b/clang/lib/AST/ExprConstant.cpp
+@@ -2419,6 +2419,16 @@
+           LVal.getLValueCallIndex() == 0) &&
+          "have call index for global lvalue");
+ 
++  if (LVal.allowConstexprUnknown()) {
++    if (BaseVD) {
++      Info.FFDiag(Loc, diag::note_constexpr_var_init_non_constant, 1) << BaseVD;
++      NoteLValueLocation(Info, Base);
++    } else {
++      Info.FFDiag(Loc);
++    }
++    return false;
++  }
++
+   if (Base.is<DynamicAllocLValue>()) {
+     Info.FFDiag(Loc, diag::note_constexpr_dynamic_alloc)
+         << IsReferenceType << !Designator.Entries.empty();
+@@ -3597,7 +3607,8 @@
+   // expressions here; doing so would regress diagnostics for things like
+   // reading from a volatile constexpr variable.
+   if ((Info.getLangOpts().CPlusPlus && !VD->hasConstantInitialization() &&
+-       VD->mightBeUsableInConstantExpressions(Info.Ctx)) ||
++       VD->mightBeUsableInConstantExpressions(Info.Ctx) &&
++       !AllowConstexprUnknown) ||
+       ((Info.getLangOpts().CPlusPlus || Info.getLangOpts().OpenCL) &&
+        !Info.getLangOpts().CPlusPlus11 && !VD->hasICEInitializer(Info.Ctx))) {
+     if (Init) {

@@ -1,0 +1,31 @@
+diff --git a/ui/ozone/platform/aros/ozone_platform_aros.cc b/ui/ozone/platform/aros/ozone_platform_aros.cc
+index 56411f3732..e6485aa129 100644
+--- a/ui/ozone/platform/aros/ozone_platform_aros.cc
++++ b/ui/ozone/platform/aros/ozone_platform_aros.cc
+@@ -39,10 +39,6 @@ namespace ui {
+ 
+ namespace {
+ 
+-constexpr char kEnableArosGpuCompositing[] =
+-    "aros-enable-gpu-compositing";
+-constexpr char kDisableGpuCompositing[] = "disable-gpu-compositing";
+-
+ class ArosCursorFactory : public BitmapCursorFactory {
+  public:
+   ArosCursorFactory() = default;
+@@ -134,12 +130,9 @@ class OzonePlatformAros : public OzonePlatform,
+                                         std::move(properties));
+   }
+ 
+-  bool IsWindowCompositingSupported() const override {
+-    const base::CommandLine& command_line =
+-        *base::CommandLine::ForCurrentProcess();
+-    return command_line.HasSwitch(kEnableArosGpuCompositing) &&
+-           !command_line.HasSwitch(kDisableGpuCompositing);
+-  }
++  // About translucent windows, not GPU use: Intuition windows are opaque, so a
++  // menu's shadow margin would show up as a filled border.
++  bool IsWindowCompositingSupported() const override { return false; }
+ 
+   const PlatformProperties& GetPlatformProperties() override {
+     static base::NoDestructor<OzonePlatform::PlatformProperties> properties;

@@ -1,0 +1,117 @@
+diff --git a/media/ffmpeg/ffmpeg_common.cc b/media/ffmpeg/ffmpeg_common.cc
+index 1eeaafafaf..3384a529d9 100644
+--- a/media/ffmpeg/ffmpeg_common.cc
++++ b/media/ffmpeg/ffmpeg_common.cc
+@@ -65,7 +65,11 @@ VideoColorSpace GetGuessedColorSpace(const VideoColorSpace& color_space) {
+ const char* GetAllowedVideoDecoders() {
+   // This should match the configured lists in //third_party/ffmpeg.
+ #if BUILDFLAG(USE_PROPRIETARY_CODECS) && BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS)
++#if BUILDFLAG(IS_AROS)
++  return "h264,h264_mmal";
++#else
+   return "h264";
++#endif
+ #else
+   return "";
+ #endif
+diff --git a/media/filters/ffmpeg_video_decoder.cc b/media/filters/ffmpeg_video_decoder.cc
+index f71d458d41..44ab1b0d46 100644
+--- a/media/filters/ffmpeg_video_decoder.cc
++++ b/media/filters/ffmpeg_video_decoder.cc
+@@ -502,21 +502,30 @@ bool FFmpegVideoDecoder::ConfigureDecoder(const VideoDecoderConfig& config,
+   // Release existing decoder resources if necessary.
+   ReleaseFFmpegResources();
+ 
++#if BUILDFLAG(IS_AROS) && defined(ARCH_CPU_ARM64)
++  // VideoCore IV-VI decodes 8-bit 4:2:0 up to 1080p. Opening fails without
++  // vchiq.library, and software decoding is used instead.
++  if (config.codec() == VideoCodec::kH264 &&
++      config.profile() >= H264PROFILE_BASELINE &&
++      config.profile() <= H264PROFILE_HIGH &&
++      config.coded_size().width() <= 1920 &&
++      config.coded_size().height() <= 1088 &&
++      OpenCodec(config, low_delay, avcodec_find_decoder_by_name("h264_mmal"))) {
++    return true;
++  }
++#endif
++  return OpenCodec(config, low_delay,
++                   avcodec_find_decoder(VideoCodecToCodecID(config.codec())));
++}
++
++bool FFmpegVideoDecoder::OpenCodec(const VideoDecoderConfig& config,
++                                   bool low_delay,
++                                   const AVCodec* codec) {
+   // Initialize AVCodecContext structure.
+   codec_context_.reset(avcodec_alloc_context3(nullptr));
+   VideoDecoderConfigToAVCodecContext(config, codec_context_.get());
+ 
+   codec_context_->thread_count = GetFFmpegVideoDecoderThreadCount(config);
+-#if BUILDFLAG(IS_AROS)
+-  {
+-    char line[160];
+-    snprintf(line, sizeof(line),
+-             "[Chromium:Media] ffmpeg decoder %s %dx%d threads=%d\n",
+-             GetCodecName(config.codec()).c_str(), config.coded_size().width(),
+-             config.coded_size().height(), codec_context_->thread_count);
+-    ArosKPutStr(line);
+-  }
+-#endif
+   codec_context_->thread_type =
+       FF_THREAD_SLICE | (low_delay ? 0 : FF_THREAD_FRAME);
+ 
+@@ -528,8 +537,31 @@ bool FFmpegVideoDecoder::ConfigureDecoder(const VideoDecoderConfig& config,
+   // microsecond-level precision such as VideoFrame.timestamp.
+   codec_context_->pkt_timebase = AVRational{1, 1000000};
+ 
+-  const AVCodec* codec = avcodec_find_decoder(codec_context_->codec_id);
+-  if (!codec || avcodec_open2(codec_context_.get(), codec, nullptr) < 0) {
++#if BUILDFLAG(IS_AROS)
++  if (codec && (codec->capabilities & AV_CODEC_CAP_HARDWARE)) {
++    // Packets are Annex B with in-band SPS/PPS; avcC would only confuse MMAL.
++    av_freep(&codec_context_->extradata);
++    codec_context_->extradata_size = 0;
++    if (codec_context_->color_range == AVCOL_RANGE_UNSPECIFIED) {
++      codec_context_->color_range = AVCOL_RANGE_MPEG;
++    }
++  }
++#endif
++
++  const bool opened =
++      codec && avcodec_open2(codec_context_.get(), codec, nullptr) >= 0;
++#if BUILDFLAG(IS_AROS)
++  {
++    char line[160];
++    snprintf(line, sizeof(line),
++             "[Chromium:Media] ffmpeg decoder %s %dx%d threads=%d: %s\n",
++             codec ? codec->name : "none", config.coded_size().width(),
++             config.coded_size().height(), codec_context_->thread_count,
++             opened ? "ok" : "not available");
++    ArosKPutStr(line);
++  }
++#endif
++  if (!opened) {
+     ReleaseFFmpegResources();
+     return false;
+   }
+diff --git a/media/filters/ffmpeg_video_decoder.h b/media/filters/ffmpeg_video_decoder.h
+index 75dce31eb7..354088a138 100644
+--- a/media/filters/ffmpeg_video_decoder.h
++++ b/media/filters/ffmpeg_video_decoder.h
+@@ -20,6 +20,7 @@
+ #include "media/base/video_decoder_config.h"
+ #include "media/ffmpeg/ffmpeg_deleters.h"
+ 
++struct AVCodec;
+ struct AVCodecContext;
+ struct AVFrame;
+ 
+@@ -71,6 +72,9 @@ class MEDIA_EXPORT FFmpegVideoDecoder : public VideoDecoder {
+   // Handles (re-)initializing the decoder with a (new) config.
+   // Returns true if initialization was successful.
+   bool ConfigureDecoder(const VideoDecoderConfig& config, bool low_delay);
++  bool OpenCodec(const VideoDecoderConfig& config,
++                 bool low_delay,
++                 const AVCodec* codec);
+ 
+   // Releases resources associated with |codec_context_|.
+   void ReleaseFFmpegResources();

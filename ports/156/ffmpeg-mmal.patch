@@ -1,0 +1,141 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index 87ab49c..662cdfa 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -277,6 +277,9 @@ target(link_target_type, "ffmpeg_internal") {
+ 
+   if (is_aros) {
+     sources += [ "compat/aros_threads.cc" ]
++    if (ffmpeg_branding == "Chrome" && current_cpu == "arm64") {
++      sources += [ "libavcodec/mmaldec.c" ]
++    }
+     deps += [ "//base" ]
+   }
+ 
+diff --git a/chromium/config/Chrome/aros/arm64/config.h b/chromium/config/Chrome/aros/arm64/config.h
+index 1158337..fb7572a 100644
+--- a/chromium/config/Chrome/aros/arm64/config.h
++++ b/chromium/config/Chrome/aros/arm64/config.h
+@@ -315,7 +315,7 @@
+ #define HAVE_TRUNCF 1
+ #define HAVE_DOS_PATHS 0
+ #define HAVE_LIBC_MSVCRT 0
+-#define HAVE_MMAL_PARAMETER_VIDEO_MAX_NUM_CALLBACKS 0
++#define HAVE_MMAL_PARAMETER_VIDEO_MAX_NUM_CALLBACKS 1
+ #define HAVE_SECTION_DATA_REL_RO 1
+ #define HAVE_THREADS 1
+ #define HAVE_UWP 0
+@@ -654,7 +654,7 @@
+ #define CONFIG_CUDA_SDK 0
+ #define CONFIG_LIBMFX 0
+ #define CONFIG_LIBVPL 0
+-#define CONFIG_MMAL 0
++#define CONFIG_MMAL 1
+ #define CONFIG_OPENCL 0
+ #define CONFIG_AMF 0
+ #define CONFIG_AUDIOTOOLBOX 0
+diff --git a/chromium/config/Chrome/aros/arm64/config_components.h b/chromium/config/Chrome/aros/arm64/config_components.h
+index 7168328..e0c39e0 100644
+--- a/chromium/config/Chrome/aros/arm64/config_components.h
++++ b/chromium/config/Chrome/aros/arm64/config_components.h
+@@ -140,7 +140,7 @@
+ #define CONFIG_H264_DECODER 1
+ #define CONFIG_H264_V4L2M2M_DECODER 0
+ #define CONFIG_H264_MEDIACODEC_DECODER 0
+-#define CONFIG_H264_MMAL_DECODER 0
++#define CONFIG_H264_MMAL_DECODER 1
+ #define CONFIG_H264_QSV_DECODER 0
+ #define CONFIG_H264_RKMPP_DECODER 0
+ #define CONFIG_HAP_DECODER 0
+diff --git a/chromium/config/Chrome/aros/arm64/libavcodec/codec_list.c b/chromium/config/Chrome/aros/arm64/libavcodec/codec_list.c
+index fe5adb0..7a8f219 100644
+--- a/chromium/config/Chrome/aros/arm64/libavcodec/codec_list.c
++++ b/chromium/config/Chrome/aros/arm64/libavcodec/codec_list.c
+@@ -1,5 +1,6 @@
+ static const FFCodec * const codec_list[] = {
+     &ff_h264_decoder,
++    &ff_h264_mmal_decoder,
+     &ff_aac_decoder,
+     &ff_flac_decoder,
+     &ff_mp3_decoder,
+diff --git a/libavcodec/mmaldec.c b/libavcodec/mmaldec.c
+index e425911..32d2d5d 100644
+--- a/libavcodec/mmaldec.c
++++ b/libavcodec/mmaldec.c
+@@ -75,6 +75,7 @@ typedef struct MMALDecodeContext {
+ 
+     MMAL_COMPONENT_T *decoder;
+     MMAL_QUEUE_T *queue_decoded_frames;
++    MMAL_QUEUE_T *queue_consumed; // sent packets, freed on the decoder thread
+     MMAL_POOL_T *pool_in;
+     FFPoolRef *pool_out;
+ 
+@@ -153,6 +154,19 @@ static int ffmmal_set_ref(AVFrame *frame, FFPoolRef *pool,
+     return 0;
+ }
+ 
++// The input callback runs on a bare MMAL task that must not call free().
++static void ffmmal_release_consumed(MMALDecodeContext *ctx)
++{
++    MMAL_BUFFER_HEADER_T *buffer;
++
++    while ((buffer = mmal_queue_get(ctx->queue_consumed))) {
++        FFBufferEntry *entry = buffer->user_data;
++        av_buffer_unref(&entry->ref);
++        av_free(entry);
++        mmal_buffer_header_release(buffer);
++    }
++}
++
+ static void ffmmal_stop_decoder(AVCodecContext *avctx)
+ {
+     MMALDecodeContext *ctx = avctx->priv_data;
+@@ -167,6 +181,8 @@ static void ffmmal_stop_decoder(AVCodecContext *avctx)
+     mmal_port_flush(decoder->output[0]);
+     mmal_port_flush(decoder->control);
+ 
++    ffmmal_release_consumed(ctx);
++
+     while ((buffer = mmal_queue_get(ctx->queue_decoded_frames)))
+         mmal_buffer_header_release(buffer);
+ 
+@@ -198,6 +214,7 @@ static av_cold int ffmmal_close_decoder(AVCodecContext *avctx)
+     mmal_component_destroy(ctx->decoder);
+     ctx->decoder = NULL;
+     mmal_queue_destroy(ctx->queue_decoded_frames);
++    mmal_queue_destroy(ctx->queue_consumed);
+     mmal_pool_destroy(ctx->pool_in);
+     ffmmal_poolref_unref(ctx->pool_out);
+ 
+@@ -213,10 +230,10 @@ static void input_callback(MMAL_PORT_T *port, MMAL_BUFFER_HEADER_T *buffer)
+ 
+     if (!buffer->cmd) {
+         FFBufferEntry *entry = buffer->user_data;
+-        av_buffer_unref(&entry->ref);
+         if (entry->flags & MMAL_BUFFER_HEADER_FLAG_FRAME_END)
+             atomic_fetch_add(&ctx->packets_buffered, -1);
+-        av_free(entry);
++        mmal_queue_put(ctx->queue_consumed, buffer);
++        return;
+     }
+     mmal_buffer_header_release(buffer);
+ }
+@@ -436,7 +453,8 @@ static av_cold int ffmmal_init_decoder(AVCodecContext *avctx)
+         goto fail;
+ 
+     ctx->queue_decoded_frames = mmal_queue_create();
+-    if (!ctx->queue_decoded_frames)
++    ctx->queue_consumed = mmal_queue_create();
++    if (!ctx->queue_decoded_frames || !ctx->queue_consumed)
+         goto fail;
+ 
+     decoder->input[0]->userdata = (void*)avctx;
+@@ -578,6 +596,8 @@ static int ffmmal_fill_input_port(AVCodecContext *avctx)
+ {
+     MMALDecodeContext *ctx = avctx->priv_data;
+ 
++    ffmmal_release_consumed(ctx);
++
+     while (ctx->waiting_buffers) {
+         MMAL_BUFFER_HEADER_T *mbuffer;
+         FFBufferEntry *buffer;
